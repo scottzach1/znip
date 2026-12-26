@@ -1,6 +1,6 @@
 # Security
 
-**Status:** agreed in #1. Nothing here is implemented yet.
+**Status:** agreed in #1. The checks work, and nothing else is implemented yet.
 
 znip runs as the logged-in user and handles pictures of whatever is on screen, which
 can include passwords and private messages.
@@ -34,6 +34,18 @@ znip uses no network.
 
 ## Checks
 
-The same tools as zbspwm: Clippy, ast-grep rules, cargo-deny, gitleaks, TruffleHog,
-actionlint, zizmor and ShellCheck. #2 adds them, before any other code. The whole
-project gets a review before daily use, in #15.
+`dev/check.sh` runs all of these, locally and on every pull request. The pull request
+workflow also runs weekly, to catch new advisories.
+
+| Check | Tool | What it does not see |
+|---|---|---|
+| Rust static analysis | Clippy, with stricter lints in `Cargo.toml` and banned functions in `clippy.toml` | Overflow in arithmetic, which panics in a debug build and wraps in a release |
+| Our own rules | ast-grep, in `dev/rules` | Deliberate evasion. They catch honest mistakes |
+| Dependency advisories, licences and sources | cargo-deny | A malicious release that nobody has reported. Build scripts run unconfined |
+| Secrets anywhere in the history | gitleaks, also before each commit | Secrets without a known form |
+| Secrets that still work | TruffleHog, which asks the provider when it finds one | The same |
+| Workflow mistakes and vulnerabilities | actionlint, zizmor | What the actions do |
+| Shell scripts | ShellCheck | |
+
+`dev/tools.sh` downloads the tools at fixed versions, and verifies the programs every
+time. The whole project gets a review before daily use, in #15.

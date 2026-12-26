@@ -1,0 +1,12 @@
+id: programs-only-in-client
+valid:
+  - "fn f() { std::process::exit(1); }"
+  - "fn f() { Command::parse(args); }"
+  - "use std::process::{ExitCode, id};"
+invalid:
+  - "fn f() { Command::new(\"sh\"); }"
+  - "fn f() { std::process::Command::new(program); }"
+  - "use std::process::Command;"
+  - "use std::process::{Command as Run, ExitCode};"
+  - "use std::{io, process::Command as Run};"
+  - "use std::{io, process::{Command as Run, ExitCode}};"

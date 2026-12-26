@@ -1,0 +1,13 @@
+allow-panic-in-tests = true
+allow-unwrap-in-tests = true
+
+# The daemon also answers programs that paste and draws the cards, so its event loop may
+# not wait. The command and the worker threads can allow these with a reason.
+disallowed-methods = [
+	{ path = "std::process::Command::output", reason = "blocks the event loop, use spawn" },
+	{ path = "std::process::Command::status", reason = "blocks the event loop, use spawn" },
+	{ path = "std::process::Child::wait", reason = "blocks the event loop, use try_wait" },
+	{ path = "std::process::Child::wait_with_output", reason = "blocks the event loop, use try_wait" },
+	{ path = "std::thread::sleep", reason = "blocks the event loop, use a timer" },
+	{ path = "std::thread::JoinHandle::join", reason = "blocks the event loop, use a channel" },
+]
