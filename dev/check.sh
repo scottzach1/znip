@@ -18,6 +18,13 @@ code() {
 	cargo clippy --quiet --all-targets --locked -- -D warnings &&
 		cargo test --quiet --locked
 }
+# znip in a headless Sway. Only CI has to have one.
+session() {
+	if [ -z "${CI:-}" ] && ! command -v sway >/dev/null; then
+		return 77
+	fi
+	cargo test --quiet --locked --test session -- --ignored
+}
 format() { cargo fmt --check; }
 rules() { ast-grep test --skip-snapshot-tests && ast-grep scan; }
 dependencies() { cargo-deny --locked --all-features check; }
@@ -36,7 +43,7 @@ commits() {
 	done
 }
 
-checks=(code format rules dependencies scripts workflows leaks live_secrets commits)
+checks=(code session format rules dependencies scripts workflows leaks live_secrets commits)
 pids=()
 for check in "${checks[@]}"; do
 	"$check" >"$logs/$check" 2>&1 &
@@ -44,8 +51,12 @@ for check in "${checks[@]}"; do
 done
 failed=0
 for i in "${!checks[@]}"; do
-	if wait "${pids[$i]}"; then
+	wait "${pids[$i]}"
+	status=$?
+	if [ "$status" = 0 ]; then
 		echo "ok    ${checks[$i]}"
+	elif [ "$status" = 77 ]; then
+		echo "skip  ${checks[$i]}, which needs a program that is not installed"
 	else
 		failed=1
 		echo "FAIL  ${checks[$i]}"

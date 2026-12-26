@@ -17,14 +17,24 @@ jobs:
   # One job, because GitHub rounds each job up to a whole minute.
   checks:
     runs-on: ubuntu-24.04
+    # Ubuntu's sway is too old to capture windows. The newest packages, because znip runs
+    # on Arch and should notice when an update breaks it.
+    container: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
+      # The image may be older than the keys of the packages.
+      - run: pacman -Sy --noconfirm archlinux-keyring
+      - run: pacman -Su --noconfirm --needed git rustup sway unzip
+      # It may ask for a higher priority, which a container forbids by not starting it.
+      - run: test -z "$(getcap /usr/bin/sway)" || setcap -r /usr/bin/sway
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The commit that will land on main, with history for secret scans.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # The files belong to the user outside of the container.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: dev/check.sh
