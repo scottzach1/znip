@@ -1,0 +1,157 @@
+//! The settings in `~/.config/znip/config.toml`. All of them are optional.
+
+use crate::name;
+use serde::Deserialize;
+
+/// A longer file is a mistake.
+pub const MAX_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub save: Save,
+    pub after_capture: AfterCapture,
+    pub cards: Cards,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Save {
+    /// An absolute path, or one that starts with `~/`.
+    pub directory: String,
+    pub filename: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AfterCapture {
+    pub copy: bool,
+    pub save: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cards {
+    pub position: Corner,
+    pub max_visible: usize,
+    /// In seconds, where 0 is never.
+    pub timeout: u32,
+    pub close_after_use: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    BottomLeft,
+    BottomRight,
+    TopLeft,
+    TopRight,
+}
+
+impl Default for Save {
+    fn default() -> Self {
+        Self {
+            directory: "~/Pictures/Screenshots".into(),
+            filename: "{app}_%Y-%m-%d_%H-%M-%S".into(),
+        }
+    }
+}
+
+impl Default for Cards {
+    fn default() -> Self {
+        Self {
+            position: Corner::BottomLeft,
+            max_visible: 5,
+            timeout: 0,
+            close_after_use: true,
+        }
+    }
+}
+
+impl Config {
+    /// Reads the text of the file. The error is for the user.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_BYTES {
+            return Err(format!("has more than {MAX_BYTES} bytes"));
+        }
+        let config: Self = toml::from_str(text).map_err(|error| error.to_string())?;
+        let directory = &config.save.directory;
+        if !directory.starts_with('/') && !directory.starts_with("~/") && directory != "~" {
+            return Err(format!(
+                "save.directory has to start with / or ~/, not '{directory}'"
+            ));
+        }
+        if directory.contains('\0') {
+            return Err("save.directory cannot contain a NUL".into());
+        }
+        name::check(&config.save.filename).map_err(|error| format!("save.filename {error}"))?;
+        if !(1..=20).contains(&config.cards.max_visible) {
+            return Err("cards.max_visible has to be from 1 to 20".into());
+        }
+        Ok(config)
+    }
+
+    /// The folder for saved files, with the home folder in place of `~`.
+    pub fn directory(&self, home: &str) -> String {
+        match self.save.directory.strip_prefix("~/") {
+            Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
+            None if self.save.directory == "~" => home.into(),
+            None => self.save.directory.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_is_optional() {
+        assert_eq!(Config::parse(""), Ok(Config::default()));
+        let config = Config::parse("[cards]\ntimeout = 9").unwrap();
+        assert_eq!(config.cards.timeout, 9);
+        assert_eq!(config.cards.max_visible, 5);
+        assert!(config.cards.close_after_use);
+    }
+
+    #[test]
+    fn the_example_in_the_docs_is_the_default() {
+        let docs = include_str!("../../../docs/scope.md");
+        let example = docs.split("```toml\n").nth(1).unwrap();
+        let example = example.split("```").next().unwrap();
+        assert_eq!(Config::parse(example), Ok(Config::default()));
+    }
+
+    #[test]
+    fn mistakes_are_errors() {
+        for (text, part) in [
+            ("[save]\nfolder = 'x'", "folder"),
+            ("[sav]", "sav"),
+            ("[save]\ndirectory = 'Pictures'", "save.directory"),
+            ("[save]\ndirectory = '~zac/Pictures'", "save.directory"),
+            ("[save]\ndirectory = \"/a\\u0000\"", "save.directory"),
+            ("[save]\nfilename = 'a/b'", "save.filename"),
+            ("[save]\nfilename = '%!'", "save.filename"),
+            ("[cards]\nposition = 'left'", "bottom-left"),
+            ("[cards]\nmax_visible = 0", "max_visible"),
+            ("[cards]\ntimeout = -1", "timeout"),
+            ("[cards", "cards"),
+        ] {
+            let error = Config::parse(text).unwrap_err();
+            assert!(error.contains(part), "{text}: {error}");
+        }
+        assert!(Config::parse(&"#".repeat(MAX_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn home_replaces_the_tilde() {
+        let mut config = Config::default();
+        assert_eq!(config.directory("/home/z"), "/home/z/Pictures/Screenshots");
+        assert_eq!(config.directory("/"), "/Pictures/Screenshots");
+        config.save.directory = "~".into();
+        assert_eq!(config.directory("/home/z"), "/home/z");
+        assert_eq!(config.directory("/"), "/");
+        config.save.directory = "/data/~x".into();
+        assert_eq!(config.directory("/home/z"), "/data/~x");
+    }
+}

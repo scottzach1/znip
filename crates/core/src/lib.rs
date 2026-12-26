@@ -1,4 +1,8 @@
 //! Everything about znip that needs no Wayland, sockets, files, processes or clock.
 #![forbid(unsafe_code)]
 
+pub mod bspwm;
+pub mod config;
 pub mod geometry;
+pub mod message;
+pub mod name;

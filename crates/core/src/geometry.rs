@@ -1,12 +1,14 @@
 //! Places and sizes, in pixels.
 
+use serde::Deserialize;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Point {
     pub x: i32,
     pub y: i32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,

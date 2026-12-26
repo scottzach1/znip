@@ -10,6 +10,9 @@ utils:
     regex: ^(env|fs|io|net|os|path|process|thread|time)$
 rule:
   any:
+    # jiff has a clock and time zones too. Core gets them when znip turns them on.
+    - kind: scoped_identifier
+      regex: (^|::)((ZonedDateTime|Timestamp)::now|TimeZone::(try_system|system|get)|tz::db)$
     - kind: scoped_identifier
       regex: ^(::)?std::(env|fs|io|net|os|path|process|thread|time)$
     - kind: scoped_use_list

@@ -8,6 +8,12 @@ edition = "2024"
 license = "BSD-2-Clause"
 repository = "https://github.com/scottzach1/znip"
 
+[workspace.dependencies]
+# Without a clock or time zones, which only the znip crate needs.
+jiff = { version = "1", default-features = false, features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 

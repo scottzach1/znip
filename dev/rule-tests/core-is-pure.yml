@@ -12,3 +12,7 @@ invalid:
   - "use std::{fs, mem};"
   - "fn f() { std::env::var(\"HOME\"); }"
   - "fn f() { ::std::process::exit(1); }"
+  - "fn f() { ZonedDateTime::now(); }"
+  - "fn f() { jiff::Timestamp::now(); }"
+  - "fn f() { TimeZone::system(); }"
+  - "fn f() { jiff::tz::db(); }"
