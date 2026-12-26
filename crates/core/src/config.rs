@@ -70,10 +70,12 @@ impl Default for Cards {
 
 impl Config {
     /// Reads the text of the file. The error is for the user.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        if text.len() > MAX_BYTES {
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        // First, as a file cut off at the limit can end within a character.
+        if bytes.len() > MAX_BYTES {
             return Err(format!("has more than {MAX_BYTES} bytes"));
         }
+        let text = str::from_utf8(bytes).map_err(|error| error.to_string())?;
         let config: Self = toml::from_str(text).map_err(|error| error.to_string())?;
         let directory = &config.save.directory;
         if !directory.starts_with('/') && !directory.starts_with("~/") && directory != "~" {
@@ -92,12 +94,17 @@ impl Config {
     }
 
     /// The folder for saved files, with the home folder in place of `~`.
-    pub fn directory(&self, home: &str) -> String {
-        match self.save.directory.strip_prefix("~/") {
-            Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
-            None if self.save.directory == "~" => home.into(),
-            None => self.save.directory.clone(),
+    pub fn directory(&self, home: Option<&str>) -> Result<String, String> {
+        let directory = &self.save.directory;
+        if !directory.starts_with('~') {
+            return Ok(directory.clone());
         }
+        let home = home.filter(|home| home.starts_with('/'));
+        let home = home.ok_or("save.directory starts with ~, but HOME is not set")?;
+        Ok(match directory.strip_prefix("~/") {
+            Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
+            None => home.into(),
+        })
     }
 }
 
@@ -107,8 +114,8 @@ mod tests {
 
     #[test]
     fn everything_is_optional() {
-        assert_eq!(Config::parse(""), Ok(Config::default()));
-        let config = Config::parse("[cards]\ntimeout = 9").unwrap();
+        assert_eq!(Config::read("".as_bytes()), Ok(Config::default()));
+        let config = Config::read("[cards]\ntimeout = 9".as_bytes()).unwrap();
         assert_eq!(config.cards.timeout, 9);
         assert_eq!(config.cards.max_visible, 5);
         assert!(config.cards.close_after_use);
@@ -119,7 +126,7 @@ mod tests {
         let docs = include_str!("../../../docs/scope.md");
         let example = docs.split("```toml\n").nth(1).unwrap();
         let example = example.split("```").next().unwrap();
-        assert_eq!(Config::parse(example), Ok(Config::default()));
+        assert_eq!(Config::read(example.as_bytes()), Ok(Config::default()));
     }
 
     #[test]
@@ -137,21 +144,31 @@ mod tests {
             ("[cards]\ntimeout = -1", "timeout"),
             ("[cards", "cards"),
         ] {
-            let error = Config::parse(text).unwrap_err();
+            let error = Config::read(text.as_bytes()).unwrap_err();
             assert!(error.contains(part), "{text}: {error}");
         }
-        assert!(Config::parse(&"#".repeat(MAX_BYTES + 1)).is_err());
+        assert!(
+            Config::read("é".repeat(MAX_BYTES / 2 + 1).as_bytes())
+                .is_err_and(|error| error.contains("more than"))
+        );
+        assert!(Config::read(b"\xff").is_err());
     }
 
     #[test]
     fn home_replaces_the_tilde() {
         let mut config = Config::default();
-        assert_eq!(config.directory("/home/z"), "/home/z/Pictures/Screenshots");
-        assert_eq!(config.directory("/"), "/Pictures/Screenshots");
+        assert_eq!(
+            config.directory(Some("/home/z")).unwrap(),
+            "/home/z/Pictures/Screenshots"
+        );
+        assert_eq!(
+            config.directory(Some("/")).unwrap(),
+            "/Pictures/Screenshots"
+        );
         config.save.directory = "~".into();
-        assert_eq!(config.directory("/home/z"), "/home/z");
-        assert_eq!(config.directory("/"), "/");
+        assert_eq!(config.directory(Some("/home/z")).unwrap(), "/home/z");
+        assert_eq!(config.directory(Some("/")).unwrap(), "/");
         config.save.directory = "/data/~x".into();
-        assert_eq!(config.directory("/home/z"), "/data/~x");
+        assert_eq!(config.directory(Some("/home/z")).unwrap(), "/data/~x");
     }
 }
