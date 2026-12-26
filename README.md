@@ -5,7 +5,8 @@ save them, like CleanShot on macOS. You start it from a hotkey.
 
 ## Status
 
-Nothing works yet. The plan is being agreed in #1.
+Nothing works yet. The plan is in [docs/scope.md](docs/scope.md),
+[docs/architecture.md](docs/architecture.md) and [docs/security.md](docs/security.md).
 
 ## Licence
 

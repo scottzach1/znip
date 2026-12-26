@@ -1,0 +1,237 @@
+# Architecture
+
+**Status:** proposed in #1. Details may change as M1 tests the assumptions.
+
+## Shape
+
+```
+ hotkey -> znip window --socket--+              +-- config, file names
+                                 |              +-- card stack
+ zbspwm (which window?) ---------+-> daemon -> core -- selection
+ pointer on a card --------------+    |  ^
+                                      v  |
+                     capture, overlay, clipboard <--> compositor
+                                      |
+                                      +-> store (waiting captures, saved files)
+```
+
+There is one program. The command that a hotkey starts sends a request to a
+background process and waits for the result. That process has to stay, because it
+draws the cards, and on Wayland the program that copied something must be there when
+it is pasted.
+
+## Crates
+
+| Crate | Contains | Must not contain |
+|---|---|---|
+| `core` | Config, file names, the card stack, selection and cropping, messages, zbspwm's replies | Wayland, sockets, files, processes, the clock |
+| `znip` | Everything below, in one program | Decisions that could be tested in `core` |
+
+| Module of `znip` | Does |
+|---|---|
+| `cli` | Arguments, starting the daemon, exit codes, telling the user about a failure |
+| `daemon` | Event loop, socket, what follows from what |
+| `capture` | Pixels of a monitor or window |
+| `overlay` | Cards and the selection screen |
+| `clipboard` | Offering a capture |
+| `desktop` | Which window and monitor have the focus, and where windows are |
+| `store` | Waiting captures and saved files |
+
+## Rules
+
+1. **Capture first, then draw.** The pixels are read before znip shows anything new.
+2. **Never block the event loop.** Compressing, writing files and answering a paste
+   happen on worker threads. Asking the window manager has a time limit.
+3. **A capture is on disk before the command reports success.** Until then a crash
+   could lose it.
+4. **One way to ask about windows.** Only `desktop` knows which window manager runs. It
+   becomes a trait when there is a second one.
+
+## Capturing
+
+znip uses `ext-image-copy-capture-v1`, with a monitor or a window as its source. A
+window is captured by itself, so it does not matter what covers it.
+
+1. Find the source: the monitor by name, or the window by its identifier in
+   `ext-foreign-toplevel-list-v1`.
+2. Start a session. The compositor names the size and the pixel formats.
+3. Make a buffer in shared memory and ask for a frame.
+4. If the size changed meanwhile, start again, at most three times.
+
+The older `wlr-screencopy` is not used, as it cannot capture windows, and river, Sway
+and Hyprland all have the newer protocol.
+
+**Row size.** wlroots needs the bytes per row to be a multiple of the bytes per
+pixel. On the RTX 3080 river offers only `BG24`, with 3 bytes. Rounding a row up to a
+multiple of 4, as grim 1.5.0 does, fails for many widths. znip uses exactly width
+times bytes per pixel. That is also the only size that wlroots reads from the GPU at
+once, and not row by row.
+
+Each frame needs `damage_buffer` for the whole buffer before `capture`. The frame's
+`transform` says how a rotated monitor has to be turned.
+
+**Staying out of the picture.** Cards would appear in a capture of the monitor, but
+not in one of a window. Before capturing a monitor, znip:
+
+1. makes its surface on that monitor fully transparent and unable to take clicks. The
+   buffer is an ordinary one, as wlroots never reports a single-pixel buffer as shown
+2. waits until `wp_presentation` says that this was shown or dropped, for at most 100 ms
+3. captures, and shows the cards again once the frame has arrived. For a region they
+   stay away until the selection ends
+
+If the time runs out, znip captures anyway, because a capture with a card in it is
+better than none. wlroots may not need step 2 at all, which would save a frame or two.
+#8 compares both before the cards are built.
+
+## After a capture
+
+| Step | Where |
+|---|---|
+| Crop, and scale down for the card | Worker |
+| Show the card | Event loop, before the PNG is ready |
+| Compress to PNG, write it to the waiting folder | Worker |
+| Tell the command that it is done | Event loop |
+| Free the raw pixels, 22 MB for the 5120×1440 monitor | |
+
+Copy and Save can be clicked before the PNG is ready, and happen once it is, even if
+the card is already gone because of `close_after_use`. Only Close and `znip clear` stop
+the worker and remove what it wrote, which counts as success.
+Only the thumbnail and the compressed file remain.
+
+## Overlay
+
+Cards are one `wlr-layer-shell` surface for each monitor that has any, on the
+`overlay` layer. Its input region covers only the cards, so clicks beside them reach
+the window below. It never takes the keyboard. If more cards wait than are visible, the
+oldest one has edges of others behind it.
+
+The selection screen is a surface on every monitor that shows its frozen picture,
+and it takes the keyboard for Escape. Its exclusive zone is -1, so that it also covers
+bars. `wp_viewporter` maps the picture's pixels to the size of the surface, so that what
+is selected is exactly what is captured, also at a scale such as 1.25.
+
+The frozen picture is drawn once. The darker surroundings and the border are
+subsurfaces above it, each a single pixel that the compositor stretches, as zbspwm does
+for its colours. So moving the pointer does not redraw 5120×1440 pixels.
+
+`znip window --pick` uses the same kind of surface, but shows a border on the live
+screen, and captures the window itself after the click. The cards are hidden for both,
+because layer-shell does not say which of two surfaces on one layer is on top.
+
+smithay-client-toolkit handles the surfaces, pointer and keyboard, and tiny-skia
+draws. Buttons have icons and no text, so no fonts are needed. GTK4 would save work
+at first, but is a lot of program for a few pictures with buttons.
+
+## Desktop
+
+Wayland does not tell programs which window has the focus in a way that names it for
+capturing, or where windows are. The window manager knows.
+
+| From zbspwm | Used for |
+|---|---|
+| `query -T -n focused` | `client.identifier`, the same as in `ext-foreign-toplevel-list-v1`, and the app id. There is no `client` if a split has the focus, which is an error |
+| `query -T -m focused` | The rectangle of the focused monitor. Its place says which Wayland output it is, by `xdg-output`, because the user can change its name |
+| Not there yet | The windows on screen from top to bottom, and where they are, for `--pick` |
+
+`query -T` has the layout, but not which window covers another, which tab is on top, or
+where a floating or centered window really is. `State::placements` in zbspwm knows all
+of that. #13 needs a way to ask for it.
+
+znip speaks bspwm's format to `$BSPWM_SOCKET`, or else to the path that zbspwm makes
+from `$WAYLAND_DISPLAY`. It does not need `bspc`.
+
+Sway and Hyprland get their own implementation in M4.
+
+## Daemon
+
+The socket is `$XDG_RUNTIME_DIR/znip-$WAYLAND_DISPLAY.sock`, so a nested session has
+its own. Requests and replies are one line of JSON.
+
+- **Start:** a command that finds no daemon starts one, and tries to connect for up to
+  two seconds. A lock file makes sure that only one runs. If two commands start one
+  each, the second daemon exits and both commands reach the first.
+- **End:** it exits after `znip quit` or when the compositor does. It finishes writing
+  waiting captures and saved files first, and removes the socket before it lets go of
+  the lock, so that it never removes the socket of the next one. `znip quit` returns
+  after that, so that the next command can start a new daemon at once. It does not start
+  one itself, and succeeds if there is none.
+- **Update:** replies have the version of the daemon. If it is not the same, the command
+  works but says to run `znip quit`.
+
+A second capture during a selection cancels nothing. It fails with a message.
+
+When a command without a terminal fails, it shows the reason with `notify-send`, if
+that is installed.
+
+## Waiting captures
+
+Each one is a PNG and a small JSON file with the app id, time and monitor, in
+`$XDG_RUNTIME_DIR/znip-$WAYLAND_DISPLAY/`. This is memory and not the disk, so it is
+quick and leaves nothing behind after logging out. On start the daemon shows cards for
+those that it finds, and removes unfinished files.
+
+Files are written under a temporary name and renamed. They may take up 500 MB, because
+other programs need that folder too, and it is a tenth of the memory at most. Beyond
+that a capture fails with a message, and nothing older is removed.
+
+Saving copies the file, since `~/Pictures` is on another file system.
+
+## Clipboard
+
+`ext-data-control-v1` lets znip copy without having the focus. It offers `image/png`.
+The capture stays in memory until something else is copied, even if its card is gone.
+After a restart of the daemon the clipboard is empty, unless a clipboard manager such
+as cliphist has it.
+
+A worker writes to each program that pastes, and gives up if one stops reading for five
+seconds. If a PNG cannot be made, every program that waits for it gets an empty answer
+instead of none. Each copy makes a new source, because the protocol does not let one
+be used twice. smithay-client-toolkit does not cover this protocol, so znip uses it directly.
+
+## Dependencies
+
+| Crate | For |
+|---|---|
+| `wayland-client`, `wayland-protocols`, `smithay-client-toolkit` | Wayland |
+| `calloop` | The event loop, which smithay-client-toolkit uses too |
+| `tiny-skia` | Drawing |
+| `png` | PNG |
+| `toml`, `serde`, `serde_json` | Config and messages |
+| `jiff` | The time in file names |
+| `rustix` | Locks and sockets |
+
+No async runtime. Scaling down for a card is a few lines of our own.
+
+## Testing
+
+| Level | What | When |
+|---|---|---|
+| Unit | `core`: file names, config, stack, cropping, damaged messages, and row sizes, as headless Sway only offers 4 bytes per pixel | Every change |
+| Headless | Real Sway 1.12 and windows of known colours, compared pixel by pixel. A stand-in answers for zbspwm | Every change |
+| river | The same with river and the real zbspwm | Locally, as zbspwm is private |
+| Fuzz | Config, app ids, messages, waiting captures | Once, in the review before daily use |
+| Real session | NVIDIA, the screen's real speed, monitor sleep, XWayland | Every milestone |
+
+## Verified
+
+Checked on 2026-12-27 on the RTX 3080 with river 0.5.2 and wlroots 0.20.3.
+
+| Fact | How |
+|---|---|
+| river offers every protocol named here | Listed the globals of the running session |
+| Windows can be captured, also hidden ones | grim 1.5.0 with `-T`, on three of six windows |
+| The other three failed from grim's row size | Compared the traffic with the source of wlroots and grim. Not yet captured with the right one |
+| A capture of the 5120×1440 monitor takes 50 to 64 ms | grim, which also writes 22 MB in that time |
+| PNG adds about 125 ms with the fastest compression in grim | The same, with `-l 1` |
+| zbspwm's identifier is the one for capturing | Compared both lists |
+
+## Risks
+
+| Risk | Response |
+|---|---|
+| Cards appear in captures, or hiding them is slow | #8 tries it first. Otherwise hide the cards for a fixed number of frames |
+| Trouble with NVIDIA | Real session test in M1 |
+| The capture protocol is still in staging and could change | Only `capture` uses it. Changes that break it get a new name |
+| zbspwm changes its replies | The river test uses the real one |
+| zbspwm cannot tell where windows are | `--pick` waits for #13. Everything else works without it |
+| Frozen pictures of large monitors need a lot of memory | They exist only while selecting. Measured in #12 |
