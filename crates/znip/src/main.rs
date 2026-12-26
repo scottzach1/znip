@@ -1,0 +1,46 @@
+//! znip, screenshots for Wayland that wait in a corner. See docs/architecture.md.
+
+mod cli;
+mod client;
+mod daemon;
+mod socket;
+mod wayland;
+
+use cli::Command;
+use socket::Session;
+use std::process::ExitCode;
+use znip_core::message::Failure;
+
+fn main() -> ExitCode {
+    let result = match cli::parse(std::env::args_os().skip(1)) {
+        Ok(Command::Help) => {
+            print!("{}", cli::USAGE);
+            Ok(())
+        }
+        Ok(Command::Version) => {
+            println!("znip {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Ok(Command::Daemon) => {
+            // The command that started this one reads the last line.
+            return match Session::from_env().and_then(|session| daemon::run(&session)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("znip: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Ok(Command::Ask(request)) => client::run(&request),
+        // Not `Failure::Config`'s doing, but it has the same exit code.
+        Err(error) => Err(Failure::Config(error)),
+    };
+    let Err(failure) = result else {
+        return ExitCode::SUCCESS;
+    };
+    match &failure {
+        Failure::Failed(error) | Failure::Config(error) => client::report(error),
+        Failure::Cancelled => {}
+    }
+    ExitCode::from(failure.exit_code())
+}

@@ -135,7 +135,9 @@ its own. Requests and replies are one line of JSON.
 
 - **Start:** a command that finds no daemon starts one, and tries to connect for up to
   two seconds. A lock file makes sure that only one runs. If two commands start one
-  each, the second daemon exits and both commands reach the first.
+  each, the second daemon exits and both commands reach the first. If that one was just
+  ending, the command starts another. What a daemon says on its way down goes to a log
+  file beside the socket, and the command shows the last line of it.
 - **End:** it exits after `znip quit` or when the compositor does. It finishes writing
   waiting captures and saved files first, and removes the socket before it lets go of
   the lock, so that it never removes the socket of the next one. `znip quit` returns
@@ -144,11 +146,11 @@ its own. Requests and replies are one line of JSON.
 - **Update:** replies have the version of the daemon. If it is not the same, the command
   works but says to run `znip quit`.
 
-Reading a request and writing a reply have two seconds each. Waiting for the user has no
-limit. A second capture during a selection fails with a message.
+A command has two seconds to send its request, and at most 32 may be doing that. A reply always fits into the socket's
+buffer, so writing it does not wait. Waiting for the user has no limit. A second capture during a selection fails with a message.
 
-When a command without a terminal fails, it shows the reason with `notify-send`, if
-that is installed.
+When a command fails that was not typed into a terminal, it also shows the reason with
+`notify-send`, if that is installed.
 
 ## Waiting captures
 

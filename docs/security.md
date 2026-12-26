@@ -1,6 +1,6 @@
 # Security
 
-**Status:** agreed in #1. The checks work, and nothing else is implemented yet.
+**Status:** agreed in #1. The checks work, and so does what refers to #2 and #5.
 
 znip runs as the logged-in user and handles pictures of whatever is on screen, which
 can include passwords and private messages.
@@ -13,7 +13,7 @@ can include passwords and private messages.
 | A program that chooses its app id to write somewhere else | An app id only becomes part of a file name. `/`, control characters and leading dots are replaced, and the length is limited | #7 |
 | `$WAYLAND_DISPLAY` that points somewhere else | Accept it only as a plain file name, as zbspwm does | #5 |
 | Overwriting a file | Create new files only, and add a number if the name is taken | #7 |
-| Running code from an app id | znip never runs a shell. It starts only itself and `notify-send`, with `--` before the message. Messages contain no app ids, paths or replies from other programs, because notifications can have markup | #2, #5 |
+| Running code from an app id | znip never runs a shell. It starts only itself and `notify-send`, with `--` before the message. Notifications can have markup, so `&` and `<` are escaped in them | #2, #5 |
 | Copying something private by accident | Nothing goes to the clipboard unless the user asks or sets it. A clipboard manager may then keep it on disk | #10 |
 | Oversized, slow or damaged input | Limits on the size of messages, config and pictures, and on the number of waiting captures that are loaded. Checked arithmetic for sizes. At most five waiting requests. Time limits for zbspwm, for the compositor, for reading a request, and for programs that paste | #4, #5, #10, #11 |
 | Memory errors | No `unsafe`. An exception needs an `allow` with a reason and a safety comment | #2 |
@@ -41,6 +41,7 @@ workflow also runs weekly, to catch new advisories.
 |---|---|---|
 | Rust static analysis | Clippy, with stricter lints in `Cargo.toml` and banned functions in `clippy.toml` | Overflow in arithmetic, which panics in a debug build and wraps in a release |
 | Our own rules | ast-grep, in `dev/rules` | Deliberate evasion. They catch honest mistakes |
+| znip in a real compositor | A headless Sway for each test, skipped if it is not installed | river, and a real GPU |
 | Dependency advisories, licences and sources | cargo-deny | A malicious release that nobody has reported. Build scripts run unconfined |
 | Secrets anywhere in the history | gitleaks, also before each commit | Secrets without a known form |
 | Secrets that still work | TruffleHog, which asks the provider when it finds one | The same |

@@ -1,0 +1,142 @@
+//! What a command does: ask the daemon, which it starts if there is none, and tell the
+//! user. The only place that starts programs.
+
+use crate::socket::{Session, VERSION};
+use rustix::process::getpgrp;
+use rustix::termios::tcgetpgrp;
+use std::fs::OpenOptions;
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+use znip_core::message::{self, Failure, Reply, Request};
+
+/// How long a daemon may take to start.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// Asks the daemon, and prints where the capture was saved.
+pub fn run(request: &Request) -> Result<(), Failure> {
+    let session = Session::from_env().map_err(Failure::Failed)?;
+    let reply = ask(&session, request).map_err(Failure::Failed)?;
+    let Some(reply) = reply else {
+        return Ok(());
+    };
+    if reply.version != VERSION && *request != Request::Quit {
+        report("the background process is another version, run: znip quit");
+    }
+    if let Some(saved) = reply.result?.saved {
+        println!("{saved}");
+    }
+    Ok(())
+}
+
+/// Returns nothing if there was no daemon left to quit.
+fn ask(session: &Session, request: &Request) -> Result<Option<Reply>, String> {
+    // Twice, as the first daemon may just have been about to end.
+    for _ in 0..2 {
+        let stream = match connect(session)? {
+            Some(stream) => stream,
+            None if *request == Request::Quit => return Ok(None),
+            None => start(session)?,
+        };
+        let line = exchange(stream, &message::encode(request)?);
+        if !line.is_empty() {
+            let error = "cannot understand the background process, end it with: pkill znip";
+            return message::decode(&line).map(Some).map_err(|_| error.into());
+        }
+    }
+    Err("the background process ended before it was done".into())
+}
+
+/// Sends a line and returns the answer. It is empty if the daemon has ended.
+fn exchange(mut stream: UnixStream, request: &[u8]) -> Vec<u8> {
+    // Errors show as a missing answer.
+    let _ = stream.write_all(request);
+    let mut line = Vec::new();
+    let limit = message::MAX_BYTES as u64;
+    let _ = BufReader::new(stream.take(limit)).read_until(b'\n', &mut line);
+    line
+}
+
+/// Returns nothing if there is no daemon.
+fn connect(session: &Session) -> Result<Option<UnixStream>, String> {
+    match UnixStream::connect(session.socket()) {
+        Ok(stream) => Ok(Some(stream)),
+        Err(error) => match error.kind() {
+            ErrorKind::NotFound | ErrorKind::ConnectionRefused => Ok(None),
+            _ => Err(format!("cannot reach the background process: {error}")),
+        },
+    }
+}
+
+fn start(session: &Session) -> Result<UnixStream, String> {
+    let deadline = Instant::now() + PATIENCE;
+    let mut daemon = spawn(session)?;
+    let mut pause = Duration::from_millis(5);
+    while Instant::now() < deadline {
+        #[expect(clippy::disallowed_methods, reason = "a command has no event loop")]
+        std::thread::sleep(pause);
+        if let Some(stream) = connect(session)? {
+            return Ok(stream);
+        }
+        match daemon.try_wait() {
+            Ok(None) => {}
+            // There was another one. It starts just now, or it ends and leaves none.
+            Ok(Some(status)) if status.success() => {
+                daemon = spawn(session)?;
+                pause = (pause * 2).min(Duration::from_millis(200));
+            }
+            Ok(Some(_)) => return Err(last_words(session)),
+            Err(error) => return Err(format!("cannot watch the background process: {error}")),
+        }
+    }
+    Err("the background process takes too long to start".into())
+}
+
+/// Why the daemon could not start.
+fn last_words(session: &Session) -> String {
+    let log = std::fs::read(session.log()).unwrap_or_default();
+    let log = String::from_utf8_lossy(&log);
+    let last = log.lines().rfind(|line| !line.trim().is_empty());
+    let last = last.unwrap_or("the background process crashed");
+    last.trim_start_matches("znip: ").into()
+}
+
+/// Starts a daemon that outlives this command and its terminal.
+fn spawn(session: &Session) -> Result<Child, String> {
+    let error = |error: std::io::Error| format!("cannot start the background process: {error}");
+    let mut options = OpenOptions::new();
+    let options = options.append(true).create(true).mode(0o600);
+    let log = options.open(session.log()).map_err(error)?;
+    let program = std::env::current_exe().map_err(error)?;
+    Command::new(program)
+        .arg("daemon")
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log)
+        .process_group(0)
+        .spawn()
+        .map_err(error)
+}
+
+/// Tells the user what went wrong, with a notification if a hotkey started the command.
+pub fn report(error: &str) {
+    eprintln!("znip: {error}");
+    // A hotkey's command can have a terminal too, the one that the session was started
+    // from. But it is not in the foreground there.
+    let stderr = std::io::stderr();
+    if tcgetpgrp(&stderr).is_ok_and(|group| group == getpgrp()) {
+        return;
+    }
+    // Notifications can have markup.
+    let text = error.replace('&', "&amp;").replace('<', "&lt;");
+    let _ = Command::new("notify-send")
+        .args(["--app-name=znip", "--", "znip", &text])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
