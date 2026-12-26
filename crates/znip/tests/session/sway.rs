@@ -99,7 +99,10 @@ impl Sway {
             pointer: None,
             dir,
         };
-        wait_for("display of sway", || sway.dir.join(DISPLAY).exists());
+        // Either can come first.
+        wait_for("display of sway", || {
+            sway.dir.join(DISPLAY).exists() && sway.control().is_some()
+        });
         sway
     }
 
@@ -113,19 +116,19 @@ impl Sway {
         self.message(&[line]);
     }
 
-    fn message(&self, arguments: &[&str]) -> Value {
-        let is_socket = |path: &PathBuf| {
+    /// The socket that takes commands of Sway.
+    fn control(&self) -> Option<PathBuf> {
+        let files = fs::read_dir(&self.dir).unwrap();
+        files.map(|file| file.unwrap().path()).find(|path| {
             let name = path.file_name().unwrap().to_string_lossy();
             name.starts_with("sway-ipc.")
-        };
-        let files = fs::read_dir(&self.dir).unwrap().map(|f| f.unwrap().path());
-        let socket = files
-            .into_iter()
-            .find(is_socket)
-            .expect("no socket of sway");
+        })
+    }
+
+    fn message(&self, arguments: &[&str]) -> Value {
         let output = Command::new("swaymsg")
             .args(["--raw", "--socket"])
-            .arg(socket)
+            .arg(self.control().expect("no socket of sway"))
             .args(arguments)
             .output()
             .unwrap();
