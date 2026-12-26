@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
-use znip_core::bspwm::{self, Window};
+use znip_core::bspwm::{self, Placed, Window};
 use znip_core::geometry::Rect;
 
 /// For a single read or write. The daemon gives up earlier, and this ends the worker.
@@ -39,6 +39,11 @@ impl Desktop {
         bspwm::monitor(&self.ask(bspwm::FOCUSED_MONITOR)?)
     }
 
+    /// The windows on screen, from the bottom to the top.
+    pub fn windows(&self) -> Result<Vec<Placed>, String> {
+        bspwm::placements(&self.ask(bspwm::PLACEMENTS)?)
+    }
+
     fn ask(&self, arguments: &[&str]) -> Result<Vec<u8>, String> {
         let ask = || {
             let mut stream = match (UnixStream::connect(&self.own), &self.named) {
@@ -53,9 +58,7 @@ impl Desktop {
             stream.take(limit).read_to_end(&mut answer)?;
             Ok(answer)
         };
-        ask().map_err(|error: std::io::Error| {
-            format!("cannot ask zbspwm what has the focus: {error}")
-        })
+        ask().map_err(|error: std::io::Error| format!("cannot ask zbspwm: {error}"))
     }
 }
 

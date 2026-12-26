@@ -85,7 +85,7 @@ fn it_can_be_cancelled() {
     for action in ["escape", "right"] {
         let command = select(&sway, "");
         // No other capture can start meanwhile, nor does a click end it.
-        sway.znip("region").fails(1, "is being selected");
+        sway.znip("region").fails(1, "is being selected already");
         sway.mouse(&["press", "release"]);
         sway.mouse(&[action]);
         command.done().fails(3, "");
@@ -98,7 +98,7 @@ fn it_can_be_cancelled() {
     assert!(
         sway.notifications()
             .lines()
-            .all(|line| { line.contains("is being selected") || line.contains("ended") })
+            .all(|line| { line.contains("is being selected already") || line.contains("ended") })
     );
 }
 

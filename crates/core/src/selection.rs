@@ -42,34 +42,16 @@ impl Selection {
     }
 
     fn inside(&self, Point { x, y }: Point) -> Point {
-        let last = |length| side(length).saturating_sub(1).max(0);
+        let Rect { width, height, .. } = self.size.rect();
         Point {
-            x: x.clamp(0, last(self.size.width)),
-            y: y.clamp(0, last(self.size.height)),
+            x: x.clamp(0, (width - 1).max(0)),
+            y: y.clamp(0, (height - 1).max(0)),
         }
     }
 
     /// What is around the selection: above, below, left and right of it.
     pub fn around(&self) -> [Rect; 4] {
-        let (width, height) = (side(self.size.width), side(self.size.height));
-        let place = |x, y, width, height| Rect {
-            x,
-            y,
-            width,
-            height,
-        };
-        let Some(rect) = self.rect else {
-            let none = Rect::default();
-            return [place(0, 0, width, height), none, none, none];
-        };
-        // Within the surface, so this cannot overflow.
-        let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
-        [
-            place(0, 0, width, rect.y),
-            place(0, bottom, width, height - bottom),
-            place(0, rect.y, rect.x, rect.height),
-            place(right, rect.y, width - right, rect.height),
-        ]
+        around(self.size.rect(), self.rect.unwrap_or_default())
     }
 
     /// The lines around the selection, which cover none of it.
@@ -77,14 +59,66 @@ impl Selection {
         let Some(rect) = self.rect else {
             return [Rect::default(); 4];
         };
-        let whole = Rect {
-            x: 0,
-            y: 0,
-            width: side(self.size.width),
-            height: side(self.size.height),
-        };
+        let whole = self.size.rect();
         frame(rect).map(|line| line.intersection(whole))
     }
+}
+
+/// What is around a part of a rectangle: above, below, left and right of it. All of the
+/// rectangle if the part is empty.
+pub fn around(whole: Rect, part: Rect) -> [Rect; 4] {
+    let part = part.intersection(whole);
+    if part.is_empty() {
+        return [whole, Rect::default(), Rect::default(), Rect::default()];
+    }
+    let (above, left) = (
+        part.y.saturating_sub(whole.y),
+        part.x.saturating_sub(whole.x),
+    );
+    let row = Rect {
+        x: whole.x,
+        width: left,
+        ..part
+    };
+    [
+        Rect {
+            height: above,
+            ..whole
+        },
+        Rect {
+            y: part.y.saturating_add(part.height),
+            height: whole
+                .height
+                .saturating_sub(above)
+                .saturating_sub(part.height),
+            ..whole
+        },
+        row,
+        Rect {
+            x: part.x.saturating_add(part.width),
+            width: whole.width.saturating_sub(left).saturating_sub(part.width),
+            ..part
+        },
+    ]
+}
+
+/// The lines along the edges of a rectangle, which cover some of it.
+pub fn edges(rect: Rect, thickness: i32) -> [Rect; 4] {
+    let (width, height) = (thickness.min(rect.width), thickness.min(rect.height));
+    [
+        Rect { height, ..rect },
+        Rect {
+            y: rect.y + rect.height - height,
+            height,
+            ..rect
+        },
+        Rect { width, ..rect },
+        Rect {
+            x: rect.x + rect.width - width,
+            width,
+            ..rect
+        },
+    ]
 }
 
 /// The lines just outside of a rectangle.
@@ -127,10 +161,6 @@ pub fn to_pixels(rect: Rect, surface: Size, picture: Size) -> Rect {
         width,
         height,
     }
-}
-
-fn side(length: u32) -> i32 {
-    i32::try_from(length).unwrap_or(i32::MAX)
 }
 
 #[cfg(test)]

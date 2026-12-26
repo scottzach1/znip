@@ -10,6 +10,7 @@
 
 mod capture;
 mod cards;
+mod pick;
 mod region;
 mod sway;
 

@@ -143,13 +143,7 @@ impl Picture {
 
     /// Cuts out a part, or as much of it as there is.
     pub fn crop(&self, part: Rect) -> Self {
-        let length = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
-        let part = part.intersection(Rect {
-            x: 0,
-            y: 0,
-            width: length(self.size.width),
-            height: length(self.size.height),
-        });
+        let part = part.intersection(self.size.rect());
         let number = |number: i32| usize::try_from(number).unwrap_or(0);
         let row = self.size.width as usize * 3;
         let (from, len) = (number(part.x) * 3, number(part.width) * 3);

@@ -21,7 +21,7 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use wayland_client::{Connection, EventQueue};
-use znip_core::bspwm::Window;
+use znip_core::bspwm::{Placed, Window};
 use znip_core::cards::{self, Action, CardId, Cards, Effect};
 use znip_core::config::Config;
 use znip_core::geometry::{Rect, Size};
@@ -83,6 +83,7 @@ pub enum Output {
     /// Also the monitor with the focus, if there are several.
     Window(Result<Window, String>, Option<Rect>),
     Monitor(Result<Rect, String>),
+    Windows(Result<Vec<Placed>, String>),
     Read(Result<Read, String>),
     Written(Result<(), String>),
     /// The path of the file.
@@ -251,7 +252,7 @@ impl App {
                 client.reply(Ok(Done::default()));
             }
             Request::Capture(_) if self.select_view().is_some() => {
-                client.fail("a part of the screen is being selected");
+                client.fail("something is being selected already");
             }
             Request::Capture(_) if self.waiting.len() >= MAX_WAITING => {
                 client.fail("too many captures are waiting");

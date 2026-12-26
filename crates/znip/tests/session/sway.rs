@@ -289,6 +289,22 @@ impl Sway {
         find(&self.message(&["-t", "get_tree"]))
     }
 
+    /// Every window, from the bottom to the top.
+    pub fn windows_on_screen(&self) -> Vec<Value> {
+        fn collect(node: &Value, key: &str, found: &mut Vec<Value>) {
+            for child in node[key].as_array().into_iter().flatten() {
+                if child["app_id"].is_string() {
+                    found.push(child.clone());
+                }
+                collect(child, key, found);
+                collect(child, "floating_nodes", found);
+            }
+        }
+        let mut found = Vec::new();
+        collect(&self.message(&["-t", "get_tree"]), "nodes", &mut found);
+        found
+    }
+
     /// Answers one question in place of zbspwm, and returns what it was.
     pub fn stand_in(&self, answer: Vec<u8>) -> std::thread::JoinHandle<String> {
         let path = self.dir.join(format!("zbspwm-{DISPLAY}.sock"));

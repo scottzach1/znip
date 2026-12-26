@@ -14,6 +14,19 @@ pub struct Size {
     pub height: u32,
 }
 
+impl Size {
+    /// All of it, from its corner.
+    pub fn rect(self) -> Rect {
+        let side = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+        Rect {
+            x: 0,
+            y: 0,
+            width: side(self.width),
+            height: side(self.height),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Rect {
     pub x: i32,

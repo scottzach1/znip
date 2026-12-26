@@ -107,9 +107,11 @@ selected. It looks for the key by its number, because finding out what the layou
 Escape would need libxkbcommon. If the layout moves Escape elsewhere, the key at the usual
 place still cancels.
 
-`znip window --pick` uses the same kind of surface, but shows a border on the live
-screen, and captures the window itself after the click. The cards are hidden for both,
-because layer-shell does not say which of two surfaces on one layer is on top.
+`znip window --pick` uses the same surfaces, but transparent ones above the live screen.
+The window below the pointer gets lighter and a border, and is captured by itself after
+the click. The cards are hidden for both, because layer-shell does not say which of two
+surfaces on one layer is on top. Buttons count when they go up, or the window below would
+get that.
 
 smithay-client-toolkit handles the surfaces, pointer and keyboard, and tiny-skia
 draws. Buttons have icons and no text, so no fonts are needed. GTK4 would save work
@@ -124,11 +126,10 @@ capturing, or where windows are. The window manager knows.
 |---|---|
 | `query -T -n focused` | `client.identifier`, the same as in `ext-foreign-toplevel-list-v1`, and the app id. There is no `client` if a split has the focus, which is an error |
 | `query -T -m focused` | The rectangle of the focused monitor. Its place says which Wayland output it is, by `xdg-output`, because the user can change its name |
-| Not there yet | The windows on screen from top to bottom, and where they are, for `--pick` |
+| `query --placements` | The windows on screen from the bottom to the top, and where they are, for `--pick`. Not in bspwm, and in zbspwm since #73 there |
 
 `query -T` has the layout, but not which window covers another, which tab is on top, or
-where a floating or centered window really is. `State::placements` in zbspwm knows all
-of that. #13 needs a way to ask for it.
+where a floating or centered window really is, which is why zbspwm has `--placements`.
 
 znip speaks bspwm's format to the path that zbspwm makes from `$WAYLAND_DISPLAY`, or
 else to `$BSPWM_SOCKET`, which can be the outer session's in a nested one. It does not
@@ -237,5 +238,4 @@ Checked on 2026-12-27 on the RTX 3080 with river 0.5.2 and wlroots 0.20.3.
 | Trouble with NVIDIA | Real session test in M1 |
 | The capture protocol is still in staging and could change | Only `capture` uses it. Changes that break it get a new name |
 | zbspwm changes its replies | The river test uses the real one |
-| zbspwm cannot tell where windows are | `--pick` waits for #13. Everything else works without it |
 | Frozen pictures of large monitors need a lot of memory | They exist only while selecting. River uses 3 bytes for a pixel, so 5120×1440 needs 22 MB |

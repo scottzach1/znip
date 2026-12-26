@@ -1,6 +1,7 @@
 //! Questions for zbspwm in the wire format of bspwm, and reading its answers.
 
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
+use crate::selection::around;
 use serde::Deserialize;
 
 const FAILURE: u8 = 7;
@@ -13,11 +14,23 @@ const MAX_REASON: usize = 1024;
 pub const FOCUSED_WINDOW: &[&str] = &["query", "-T", "-n", "focused"];
 pub const FOCUSED_MONITOR: &[&str] = &["query", "-T", "-m", "focused"];
 
+/// The windows on screen, from the bottom to the top. Not in bspwm itself.
+pub const PLACEMENTS: &[&str] = &["query", "--placements"];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Window {
     /// The same as in `ext-foreign-toplevel-list-v1`.
     pub identifier: String,
     pub app_id: String,
+}
+
+/// A window on screen. Several can be at the same place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub window: Window,
+    /// Without the border, which goes around it.
+    pub content: Rect,
+    border: i32,
 }
 
 /// The bytes to send for the arguments of `bspc`.
@@ -66,6 +79,84 @@ pub fn monitor(answer: &[u8]) -> Result<Rect, String> {
     Ok(rectangle)
 }
 
+/// The windows that can be captured, from the bottom to the top.
+pub fn placements(answer: &[u8]) -> Result<Vec<Placed>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Entry {
+        identifier: String,
+        #[serde(default)]
+        class_name: String,
+        rectangle: Rect,
+        #[serde(default)]
+        border_width: i32,
+    }
+    let answer = success(answer).map_err(|error| {
+        if error.contains("--placements") {
+            "zbspwm is too old to say where windows are, so update it first".into()
+        } else {
+            error
+        }
+    })?;
+    let entries: Vec<Entry> = read(answer.unwrap_or(b"[]"))?;
+    let known = entries.into_iter().filter(|entry| {
+        let is_named = !entry.identifier.is_empty();
+        is_named && !entry.rectangle.is_empty()
+    });
+    let placed = known.map(|entry| Placed {
+        window: Window {
+            identifier: entry.identifier,
+            app_id: entry.class_name,
+        },
+        content: entry.rectangle,
+        border: entry.border_width.clamp(0, 1000),
+    });
+    Ok(placed.collect())
+}
+
+/// The highest window at a place on the screen.
+pub fn window_at(windows: &[Placed], at: Point) -> Option<usize> {
+    windows
+        .iter()
+        .rposition(|placed| placed.outer().contains(at))
+}
+
+/// The parts of a window that no higher one covers. Without all of what is between them,
+/// if there are several.
+pub fn uncovered(windows: &[Placed], index: usize) -> [Rect; 4] {
+    let Some((window, higher)) = windows.get(index..).and_then(|rest| rest.split_first()) else {
+        return Default::default();
+    };
+    let covers = higher
+        .iter()
+        .map(|placed| placed.outer().intersection(window.content));
+    let covers = covers.filter(|rect| !rect.is_empty());
+    let end = i32::saturating_add;
+    let covered = covers.reduce(|a, b| {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Rect {
+            x,
+            y,
+            width: end(a.x, a.width).max(end(b.x, b.width)).saturating_sub(x),
+            height: end(a.y, a.height).max(end(b.y, b.height)).saturating_sub(y),
+        }
+    });
+    around(window.content, covered.unwrap_or_default())
+}
+
+impl Placed {
+    /// With its border.
+    fn outer(&self) -> Rect {
+        let (rect, border) = (self.content, self.border);
+        Rect {
+            x: rect.x.saturating_sub(border),
+            y: rect.y.saturating_sub(border),
+            width: rect.width.saturating_add(2 * border),
+            height: rect.height.saturating_add(2 * border),
+        }
+    }
+}
+
 /// Nothing if it failed without saying why.
 fn success(answer: &[u8]) -> Result<Option<&[u8]>, String> {
     let [FAILURE, why @ ..] = answer else {
@@ -101,6 +192,64 @@ mod tests {
         let window = window(answer).unwrap();
         assert_eq!(window.identifier, "8eff3a0301caf82077a3e03fe545e331");
         assert_eq!(window.app_id, "google-chrome");
+    }
+
+    #[test]
+    fn the_highest_window_is_found() {
+        // From zbspwm 8a8716b, with one window that cannot be named and one without a size.
+        let answer = br#"[
+            {"id":1,"identifier":"a","className":"foot","borderWidth":2,
+             "rectangle":{"x":2,"y":2,"width":96,"height":96}},
+            {"id":2,"identifier":"","className":"x","borderWidth":0,
+             "rectangle":{"x":0,"y":0,"width":500,"height":500}},
+            {"id":3,"identifier":"c","className":"mpv","borderWidth":2,
+             "rectangle":{"x":52,"y":52,"width":20,"height":20}},
+            {"id":4,"identifier":"d","className":"y","borderWidth":2,
+             "rectangle":{"x":0,"y":0,"width":0,"height":9}}]"#;
+        let windows = placements(answer).unwrap();
+        let at = |x, y| {
+            let found = window_at(&windows, Point { x, y })?;
+            Some(windows[found].window.app_id.as_str())
+        };
+        assert_eq!(at(0, 0), Some("foot"));
+        assert_eq!(at(49, 60), Some("foot"));
+        assert_eq!(at(50, 50), Some("mpv"));
+        assert_eq!(at(73, 73), Some("mpv"));
+        assert_eq!(at(74, 73), Some("foot"));
+        assert_eq!(at(100, 50), None);
+        assert_eq!(at(-1, 50), None);
+        // Around the outer edge of the higher one, which nothing covers.
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert_eq!(
+            uncovered(&windows, 0),
+            [
+                rect(2, 2, 96, 48),
+                rect(2, 74, 96, 24),
+                rect(2, 50, 48, 24),
+                rect(74, 50, 24, 24)
+            ]
+        );
+        assert_eq!(uncovered(&windows, 1)[0], windows[1].content);
+        assert_eq!(uncovered(&windows, 2), [Rect::default(); 4]);
+        // Several count as one, and odd places do no harm.
+        let mut three = windows.clone();
+        three.push(windows[1].clone());
+        three[2].content.x = 10;
+        assert_eq!(uncovered(&three, 0)[2], rect(2, 50, 6, 24));
+        three[0].content = rect(i32::MAX - 5, i32::MIN, i32::MAX, i32::MAX);
+        three[1].content = rect(i32::MAX - 2, i32::MIN, i32::MAX, i32::MAX);
+        uncovered(&three, 0);
+        assert_eq!(placements(b"[]"), Ok(Vec::new()));
+        assert_eq!(placements(b"\x07"), Ok(Vec::new()));
+        assert!(placements(b"{}").is_err());
+        let old = b"\x07query: Unknown or unsupported option: '--placements'.\n";
+        assert!(placements(old).unwrap_err().contains("too old"));
+        assert_eq!(placements(b"\x07no\n"), Err("zbspwm refused: no".into()));
     }
 
     #[test]

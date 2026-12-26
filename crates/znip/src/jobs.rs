@@ -2,7 +2,7 @@
 
 use crate::capture::{Capture, Pixels, Progress};
 use crate::daemon::{App, Output, Task};
-use crate::select_view::{Choice, Frozen, SelectView};
+use crate::select_view::{Choice, SelectView};
 use crate::socket::Client;
 use crate::store;
 use crate::wayland::Wayland;
@@ -57,7 +57,7 @@ enum Step {
 }
 
 /// A monitor, with what is known about it.
-type Monitor = (WlOutput, OutputInfo);
+pub type Monitor = (WlOutput, OutputInfo);
 
 /// A monitor that is being captured to select a part of it.
 struct Freeze {
@@ -146,15 +146,17 @@ impl App {
         }
         let id = self.enter(Step::Asking);
         let desktop = self.desktop.clone();
-        let is_window = capture.target == Target::Window;
+        let target = capture.target.clone();
         let is_alone = self.wayland.outputs().count() < 2;
         work::start(&self.workers, id, move || {
-            if is_window {
-                // The monitor is only for the card.
-                let monitor = (!is_alone).then(|| desktop.focused_monitor().ok());
-                Output::Window(desktop.focused_window(), monitor.flatten())
-            } else {
-                Output::Monitor(desktop.focused_monitor())
+            match target {
+                Target::Pick => Output::Windows(desktop.windows()),
+                Target::Window => {
+                    // The monitor is only for the card.
+                    let monitor = (!is_alone).then(|| desktop.focused_monitor().ok());
+                    Output::Window(desktop.focused_window(), monitor.flatten())
+                }
+                _ => Output::Monitor(desktop.focused_monitor()),
             }
         });
         Ok(())
@@ -164,12 +166,11 @@ impl App {
     fn first(&self, capture: &message::Capture) -> Result<Option<Monitor>, String> {
         let mut outputs = self.wayland.outputs();
         match &capture.target {
-            Target::Pick => Err("znip cannot do that yet".into()),
             Target::Region => {
                 let first = outputs.next().ok_or("there is no monitor")?;
                 Ok(Some(first))
             }
-            Target::Window => Ok(None),
+            Target::Window | Target::Pick => Ok(None),
             Target::Screen { output: Some(name) } => {
                 let named = outputs.find(|(_, info)| info.name.as_ref() == Some(name));
                 Ok(Some(named.ok_or("there is no monitor with that name")?))
@@ -272,8 +273,16 @@ impl App {
         }
         let result = match result {
             Some(Output::Window(window, monitor)) => {
-                window.and_then(|window| self.capture_window(window, monitor))
+                let monitor = monitor.and_then(|place| self.output_at(place));
+                let monitor = monitor.or_else(|| self.wayland.outputs().next());
+                let info = monitor.map(|(_, info)| info);
+                window.and_then(|window| self.capture_window(window, info))
             }
+            Some(Output::Windows(windows)) => windows.and_then(|windows| {
+                let view = SelectView::windows(&self.wayland, windows)?;
+                self.enter(Step::Selecting(view));
+                Ok(())
+            }),
             Some(Output::Monitor(place)) => place.and_then(|place| {
                 let output = self.output_at(place);
                 let output = output.ok_or("the compositor does not know the focused monitor")?;
@@ -300,13 +309,15 @@ impl App {
         self.enter(Step::Capturing(capture, true));
     }
 
-    fn capture_window(&mut self, window: Window, monitor: Option<Rect>) -> Result<(), String> {
+    fn capture_window(
+        &mut self,
+        window: Window,
+        monitor: Option<OutputInfo>,
+    ) -> Result<(), String> {
         let found = self.wayland.window(&window.identifier);
-        let found = found.ok_or("the compositor does not know the focused window")?;
+        let found = found.ok_or("the compositor does not know that window")?;
         let capture = Capture::of_window(&self.wayland, found)?;
-        let monitor = monitor.and_then(|place| self.output_at(place));
-        let monitor = monitor.or_else(|| self.wayland.outputs().next());
-        if let Some((_, info)) = monitor {
+        if let Some(info) = monitor {
             self.show_on(&info);
         }
         if let Some(job) = &mut self.job {
@@ -390,19 +401,12 @@ impl App {
         };
         let frozen: Vec<_> = std::mem::take(monitors)
             .into_iter()
-            .filter_map(|monitor| {
-                let (output, info) = monitor.monitor;
-                monitor.pixels.map(|pixels| Frozen {
-                    output,
-                    info,
-                    pixels,
-                })
-            })
+            .filter_map(|freeze| Some((freeze.monitor, freeze.pixels?)))
             .collect();
         if frozen.is_empty() {
             return self.fail(error);
         }
-        match SelectView::new(&self.wayland, frozen) {
+        match SelectView::region(&self.wayland, frozen) {
             Ok(view) => drop(self.enter(Step::Selecting(view))),
             Err(error) => self.fail(&error),
         }
@@ -446,9 +450,14 @@ impl App {
         }
         match choice {
             Choice::Cancel => self.stop(Failure::Cancelled),
-            Choice::Region(frozen, part, surface) => {
-                self.show_on(&frozen.info);
-                self.read(frozen.pixels, Some((part, surface)));
+            Choice::Region(info, pixels, part, surface) => {
+                self.show_on(&info);
+                self.read(pixels, Some((part, surface)));
+            }
+            Choice::Window(window, info) => {
+                if let Err(error) = self.capture_window(window, Some(*info)) {
+                    self.fail(&error);
+                }
             }
         }
     }

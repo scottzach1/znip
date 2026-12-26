@@ -88,6 +88,8 @@ close_after_use = true    # after Copy or Save
 
 ## Known limits
 
+- `--pick` asks for the windows once. If they move, open or close meanwhile, cancel and
+  pick again.
 - A window has no transparency, so rounded corners and see-through parts are on black.
   wlroots 0.20 draws every captured window on an opaque background.
 - On a monitor with a scale, wlroots 0.20 captures a window at scale 1, so with fewer

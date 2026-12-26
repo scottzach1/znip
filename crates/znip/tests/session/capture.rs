@@ -181,8 +181,7 @@ fn failures_save_nothing_and_the_next_capture_works() {
     zbspwm.join().unwrap();
     let gone = br#"{"client":{"identifier":"gone","className":"x"}}"#;
     let zbspwm = sway.stand_in(gone.to_vec());
-    sway.znip("window")
-        .fails(1, "does not know the focused window");
+    sway.znip("window").fails(1, "does not know that window");
     zbspwm.join().unwrap();
 
     sway.write_config("[save]\ndirectory = \"/proc/no\"");
