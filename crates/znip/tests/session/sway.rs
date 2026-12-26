@@ -1,16 +1,31 @@
 //! A headless Sway with files of its own, and znip in it.
 
+use std::fmt::Display;
 use std::fs::{self, Permissions};
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
+
 const DISPLAY: &str = "wayland-1";
+
+/// What the tests call the first monitor.
+pub const FIRST: &str = "HEADLESS-1";
+
+const CONFIG: &str = "\
+default_border none
+output HEADLESS-1 resolution 641x360 position 0 0
+output HEADLESS-2 resolution 400x300 position 641 0
+";
 
 pub struct Sway {
     process: Child,
+    windows: Vec<Child>,
     dir: PathBuf,
 }
 
@@ -38,7 +53,7 @@ impl Sway {
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, Permissions::from_mode(0o700)).unwrap();
         fs::create_dir(dir.join("bin")).unwrap();
-        fs::write(dir.join("config"), "").unwrap();
+        fs::write(dir.join("config"), CONFIG).unwrap();
         // Instead of showing notifications to whoever runs the tests.
         let notify = dir.join("bin/notify-send");
         fs::write(
@@ -65,7 +80,11 @@ impl Sway {
             .stderr(log)
             .spawn()
             .expect("cannot start sway");
-        let sway = Self { process, dir };
+        let sway = Self {
+            process,
+            windows: Vec::new(),
+            dir,
+        };
         wait_for("display of sway", || sway.dir.join(DISPLAY).exists());
         sway
     }
@@ -73,6 +92,101 @@ impl Sway {
     pub fn stop(&mut self) {
         self.process.kill().unwrap();
         self.process.wait().unwrap();
+    }
+
+    /// Runs a command of Sway.
+    pub fn tell(&self, line: &str) {
+        self.message(&[line]);
+    }
+
+    fn message(&self, arguments: &[&str]) -> Value {
+        let is_socket = |path: &PathBuf| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.starts_with("sway-ipc.")
+        };
+        let files = fs::read_dir(&self.dir).unwrap().map(|f| f.unwrap().path());
+        let socket = files
+            .into_iter()
+            .find(is_socket)
+            .expect("no socket of sway");
+        let output = Command::new("swaymsg")
+            .args(["--raw", "--socket"])
+            .arg(socket)
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{arguments:?}: {output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    /// Opens a window with four colours and waits until it is there.
+    pub fn open(&mut self, app_id: &str) {
+        // A new file, as earlier windows still write into theirs.
+        let size = self.dir.join("size");
+        let _ = fs::remove_file(&size);
+        // Not next to the tests, which newer versions of Cargo keep elsewhere.
+        let build = Path::new(env!("CARGO_BIN_EXE_znip")).parent().unwrap();
+        let window = Command::new(build.join("examples/window"))
+            .arg(app_id)
+            .env("XDG_RUNTIME_DIR", &self.dir)
+            .env("WAYLAND_DISPLAY", DISPLAY)
+            .env_remove("WAYLAND_SOCKET")
+            .stdout(fs::File::create(size).unwrap())
+            .spawn();
+        self.windows.push(window.expect("cannot open a window"));
+        wait_for("window", || {
+            let window = self.focused_window();
+            window.is_some_and(|window| window["app_id"] == app_id)
+        });
+        let rect = &self.focused_window().unwrap()["rect"];
+        self.wait_for_size(&rect["width"], &rect["height"]);
+    }
+
+    /// Waits until the newest window has drawn itself with this size.
+    pub fn wait_for_size(&self, width: impl Display, height: impl Display) {
+        let expected = format!("{width} {height}");
+        wait_for(&format!("window of {expected}"), || {
+            let sizes = fs::read_to_string(self.dir.join("size")).unwrap();
+            sizes.lines().last() == Some(&expected)
+        });
+    }
+
+    pub fn focused_window(&self) -> Option<Value> {
+        fn find(node: &Value) -> Option<Value> {
+            if node["focused"] == true && node["app_id"].is_string() {
+                return Some(node.clone());
+            }
+            let children = ["nodes", "floating_nodes"].map(|name| node[name].as_array());
+            children.into_iter().flatten().flatten().find_map(find)
+        }
+        find(&self.message(&["-t", "get_tree"]))
+    }
+
+    /// Answers one question in place of zbspwm, and returns what it was.
+    pub fn stand_in(&self, answer: Vec<u8>) -> std::thread::JoinHandle<String> {
+        let path = self.dir.join(format!("zbspwm-{DISPLAY}.sock"));
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(path).unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut question = [0; 1024];
+            let count = stream.read(&mut question).unwrap();
+            stream.write_all(&answer).unwrap();
+            String::from_utf8(question[..count].to_vec()).unwrap()
+        })
+    }
+
+    pub fn write_config(&self, text: &str) {
+        fs::create_dir_all(self.dir.join(".config/znip")).unwrap();
+        fs::write(self.dir.join(".config/znip/config.toml"), text).unwrap();
+    }
+
+    /// Where captures are saved without a config.
+    pub fn saved(&self) -> Vec<PathBuf> {
+        let folder = fs::read_dir(self.dir.join("Pictures/Screenshots"));
+        folder.map_or(Vec::new(), |files| {
+            files.map(|file| file.unwrap().path()).collect()
+        })
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -85,6 +199,8 @@ impl Sway {
             .args(line.split_whitespace())
             .env("PATH", format!("{}:{path}", self.dir.join("bin").display()))
             .env("HOME", &self.dir)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("BSPWM_SOCKET")
             .env("XDG_RUNTIME_DIR", &self.dir)
             .env("WAYLAND_DISPLAY", DISPLAY)
             .env_remove("WAYLAND_SOCKET")
@@ -134,6 +250,10 @@ impl Sway {
 
 impl Drop for Sway {
     fn drop(&mut self) {
+        for window in &mut self.windows {
+            let _ = window.kill();
+            let _ = window.wait();
+        }
         let _ = self.process.kill();
         let _ = self.process.wait();
         // Daemons end by themselves then, but after a failure one may hang.
@@ -157,6 +277,10 @@ impl Started {
 }
 
 impl Finished {
+    pub fn is_ok(&self) -> bool {
+        self.0.status.success()
+    }
+
     pub fn succeeds(self) -> String {
         let errors = String::from_utf8_lossy(&self.0.stderr);
         assert!(self.0.status.success(), "failed: {errors}");

@@ -8,9 +8,17 @@ publish = false
 [dependencies]
 calloop = "0.14"
 calloop-wayland-source = "0.4"
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
+png = "0.18"
 rustix = { version = "1", features = ["fs", "process", "termios"] }
+# Without xkbcommon, which would only tell where Escape is.
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
 wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 znip-core.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

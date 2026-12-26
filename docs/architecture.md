@@ -123,8 +123,9 @@ capturing, or where windows are. The window manager knows.
 where a floating or centered window really is. `State::placements` in zbspwm knows all
 of that. #13 needs a way to ask for it.
 
-znip speaks bspwm's format to `$BSPWM_SOCKET`, or else to the path that zbspwm makes
-from `$WAYLAND_DISPLAY`. It does not need `bspc`.
+znip speaks bspwm's format to the path that zbspwm makes from `$WAYLAND_DISPLAY`, or
+else to `$BSPWM_SOCKET`, which can be the outer session's in a nested one. It does not
+need `bspc`.
 
 Sway and Hyprland get their own implementation in M4.
 

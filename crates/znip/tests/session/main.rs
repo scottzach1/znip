@@ -8,6 +8,7 @@
     reason = "a test may wait, and fails by panicking"
 )]
 
+mod capture;
 mod sway;
 
 use std::io::{ErrorKind, Read, Write};

@@ -23,7 +23,9 @@ session() {
 	if [ -z "${CI:-}" ] && ! command -v sway >/dev/null; then
 		return 77
 	fi
-	cargo test --quiet --locked --test session -- --ignored
+	# Cargo builds the helpers only when it runs all tests.
+	cargo build --quiet --locked --examples &&
+		cargo test --quiet --locked --test session -- --ignored
 }
 format() { cargo fmt --check; }
 rules() { ast-grep test --skip-snapshot-tests && ast-grep scan; }

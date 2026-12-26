@@ -34,9 +34,9 @@ crates/znip/src/
   store.rs                waiting captures and saved files
   work.rs                 worker threads, and their way back to the event loop
 
-crates/znip/tests/session/  runs znip in a headless Sway
-crates/znip/examples/     helpers for the headless test: a window of one colour,
-                          a pointer, a program that pastes, a stand-in for zbspwm
+crates/znip/tests/session/  runs znip in a headless Sway, with a stand-in for zbspwm
+crates/znip/examples/     helpers for that: a window with known colours, and later a
+                          pointer and a program that pastes
 ```
 
 ## Types that hold it together

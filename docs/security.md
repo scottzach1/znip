@@ -1,6 +1,6 @@
 # Security
 
-**Status:** agreed in #1. The checks work, and so does what refers to #2 and #5.
+**Status:** agreed in #1. The checks work, and so does what refers to #2, #4, #5 and #7.
 
 znip runs as the logged-in user and handles pictures of whatever is on screen, which
 can include passwords and private messages.

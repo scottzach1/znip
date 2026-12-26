@@ -71,6 +71,11 @@ impl Session {
         self.file("sock")
     }
 
+    /// Where a zbspwm that manages this compositor listens.
+    pub fn zbspwm(&self) -> PathBuf {
+        self.dir.join(format!("zbspwm-{}.sock", self.display))
+    }
+
     /// Where the errors of a daemon go that a command started.
     pub fn log(&self) -> PathBuf {
         self.file("log")
@@ -99,6 +104,10 @@ impl Session {
 pub struct Client(UnixStream);
 
 impl Client {
+    pub fn fail(self, error: &str) {
+        self.reply(Err(Failure::Failed(error.into())));
+    }
+
     /// The answer always fits into the socket's buffer, so this never waits. A command
     /// that is gone only loses it.
     pub fn reply(mut self, result: Result<Done, Failure>) {
@@ -167,7 +176,7 @@ fn receive(
             match stream.try_clone().map(Client) {
                 Ok(client) => match message::decode(&line) {
                     Ok(request) => app.serve(client, request),
-                    Err(error) => client.reply(Err(Failure::Failed(error))),
+                    Err(error) => client.fail(&error),
                 },
                 Err(error) => eprintln!("znip: cannot answer a command: {error}"),
             }

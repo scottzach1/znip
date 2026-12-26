@@ -1,10 +1,14 @@
 //! znip, screenshots for Wayland that wait in a corner. See docs/architecture.md.
 
+mod capture;
 mod cli;
 mod client;
 mod daemon;
+mod desktop;
 mod socket;
+mod store;
 mod wayland;
+mod work;
 
 use cli::Command;
 use socket::Session;
