@@ -3,21 +3,35 @@
 use crate::capture::Captured;
 use crate::daemon::App;
 use crate::socket::Session;
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::foreign_toplevel_list::{
     ForeignToplevelList, ForeignToplevelListHandler,
 };
 use smithay_client_toolkit::output::{OutputHandler, OutputInfo, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::pointer::cursor_shape::CursorShapeManager;
+use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
+use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
+use smithay_client_toolkit::shell::wlr_layer::{
+    LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
+};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use std::os::unix::net::UnixStream;
 use wayland_client::globals::{BindError, GlobalList, registry_queue_init};
-use wayland_client::protocol::wl_output::WlOutput;
+use wayland_client::protocol::wl_output::{Transform, WlOutput};
+use wayland_client::protocol::wl_pointer::WlPointer;
+use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, EventQueue, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 use wayland_protocols::ext::image_capture_source::v1::client::ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1;
 use wayland_protocols::ext::image_capture_source::v1::client::ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1;
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1;
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
+    Shape, WpCursorShapeDeviceV1,
+};
+use znip_core::geometry::Size;
 
 pub struct Wayland {
     pub queue: QueueHandle<App>,
@@ -26,9 +40,20 @@ pub struct Wayland {
     pub output_sources: ExtOutputImageCaptureSourceManagerV1,
     /// Missing in compositors that can only capture monitors.
     pub window_sources: Option<ExtForeignToplevelImageCaptureSourceManagerV1>,
+    pub compositor: CompositorState,
+    pub layers: LayerShell,
+    /// Without it the pointer keeps the look that it had before.
+    cursors: Option<CursorShapeManager>,
+    seats: SeatState,
+    pointer: Option<Pointer>,
     registry: RegistryState,
     outputs: OutputState,
     windows: ForeignToplevelList,
+}
+
+struct Pointer {
+    pointer: WlPointer,
+    shape: Option<WpCursorShapeDeviceV1>,
 }
 
 /// Connects by the names in `session`, so that the files are always for the compositor
@@ -50,6 +75,11 @@ impl Wayland {
             captures: globals.bind(&queue, 1..=1, Captured)?,
             output_sources: globals.bind(&queue, 1..=1, Captured)?,
             window_sources: globals.bind(&queue, 1..=1, Captured).ok(),
+            compositor: CompositorState::bind(globals, &queue)?,
+            layers: LayerShell::bind(globals, &queue)?,
+            cursors: CursorShapeManager::bind(globals, &queue).ok(),
+            seats: SeatState::new(globals, &queue),
+            pointer: None,
             registry: RegistryState::new(globals),
             outputs: OutputState::new(globals, &queue),
             windows: ForeignToplevelList::new(globals, &queue),
@@ -76,7 +106,127 @@ impl ProvidesRegistryState for App {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.wayland.registry
     }
-    registry_handlers![OutputState];
+    registry_handlers![OutputState, SeatState];
+}
+
+impl CompositorHandler for App {
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: i32,
+    ) {
+    }
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: Transform,
+    ) {
+    }
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: u32) {}
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: &WlOutput,
+    ) {
+    }
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlSurface,
+        _: &WlOutput,
+    ) {
+    }
+}
+
+impl LayerShellHandler for App {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        self.view.closed(layer);
+    }
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        layer: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _: u32,
+    ) {
+        let (width, height) = configure.new_size;
+        self.view.configured(layer, Size { width, height });
+    }
+}
+
+impl SeatHandler for App {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.wayland.seats
+    }
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        queue: &QueueHandle<Self>,
+        seat: WlSeat,
+        capability: Capability,
+    ) {
+        let wayland = &mut self.wayland;
+        if capability != Capability::Pointer || wayland.pointer.is_some() {
+            return;
+        }
+        if let Ok(pointer) = wayland.seats.get_pointer(queue, &seat) {
+            let cursors = wayland.cursors.as_ref();
+            let shape = cursors.map(|cursors| cursors.get_shape_device(&pointer, queue));
+            wayland.pointer = Some(Pointer { pointer, shape });
+        }
+    }
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Pointer
+            && let Some(Pointer { pointer, shape }) = self.wayland.pointer.take()
+        {
+            if let Some(shape) = shape {
+                shape.destroy();
+            }
+            pointer.release();
+            self.view.pointer_gone();
+        }
+    }
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+}
+
+impl PointerHandler for App {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for event in events {
+            if let PointerEventKind::Enter { serial } = event.kind
+                && let Some(Pointer {
+                    shape: Some(shape), ..
+                }) = &self.wayland.pointer
+            {
+                shape.set_shape(serial, Shape::Default);
+            }
+            let now = self.now();
+            if let Some((card, action)) = self.view.on_pointer(event, now) {
+                let effects = self.cards.act(card, action, now);
+                self.carry_out(effects);
+            }
+        }
+    }
 }
 
 impl ShmHandler for App {

@@ -20,7 +20,7 @@ code() {
 }
 # znip in a headless Sway. Only CI has to have one.
 session() {
-	if [ -z "${CI:-}" ] && ! command -v sway >/dev/null; then
+	if [ -z "${CI:-}" ] && ! { command -v sway && command -v grim; } >/dev/null; then
 		return 77
 	fi
 	# Cargo builds the helpers only when it runs all tests.

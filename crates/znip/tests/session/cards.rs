@@ -1,0 +1,261 @@
+//! Cards on a real screen, which is 641 by 360 pixels. The window behind them has four
+//! colours: blue in the corner with the cards.
+
+use crate::capture::read;
+use crate::sway::{FIRST as MONITOR, Sway, wait_for};
+use std::time::{Duration, Instant};
+
+const BLUE: [u8; 3] = [0, 0, 255];
+const RED: [u8; 3] = [255, 0, 0];
+
+/// The card of such a screen: 240 wide, 134 high, and 16 from the edges.
+const LEFT: usize = 16;
+const TOP: usize = 360 - 16 - 134;
+
+/// A place in the red part of the card at the bottom, over blue.
+const FIRST: (usize, usize) = (LEFT + 60, TOP + 20);
+/// A place in the blue part of the card above it, over red.
+const SECOND: (usize, usize) = (LEFT + 60, TOP - 146 + 100);
+
+fn open() -> Sway {
+    let mut sway = Sway::start();
+    sway.open("test");
+    // Already plugged in when the cards appear, as clicks are lost until znip has it.
+    sway.mouse(&["move 500 100"]);
+    sway
+}
+
+/// Whether there is a card at the bottom.
+fn has_first(sway: &Sway) -> bool {
+    sway.look().at(FIRST.0, FIRST.1) == RED
+}
+
+/// Whether there is a card above it.
+fn has_second(sway: &Sway) -> bool {
+    sway.look().at(SECOND.0, SECOND.1) == BLUE
+}
+
+/// Moves the mouse away from the cards, and waits until a click counts again.
+fn rest(sway: &mut Sway) {
+    sway.mouse(&["move 500 100"]);
+    std::thread::sleep(Duration::from_millis(450));
+}
+
+/// Moves to a place on the screen and clicks.
+fn click(sway: &mut Sway, x: usize, y: usize) {
+    sway.mouse(&[&format!("move {x} {y}")]);
+    sway.mouse(&["press", "release"]);
+}
+
+fn close(sway: &mut Sway) {
+    click(sway, LEFT + 20, TOP + 20);
+}
+
+fn save(sway: &mut Sway) {
+    click(sway, LEFT + 120 + 28, TOP + 67);
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_card_waits_until_it_is_closed() {
+    let mut sway = open();
+    assert_eq!(sway.znip("screen").succeeds(), "");
+    wait_for("card", || has_first(&sway));
+    assert_eq!(sway.kept().len(), 2);
+    close(&mut sway);
+    wait_for("closed card", || sway.look().at(FIRST.0, FIRST.1) == BLUE);
+    assert!(sway.kept().is_empty());
+    assert!(sway.saved().is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn cards_are_never_in_a_capture() {
+    let sway = open();
+    for _ in 0..30 {
+        let output = sway.znip("screen --save").succeeds();
+        read(&output).has_window(0, 0, 641, 360);
+        // This one leaves a card.
+        sway.znip("screen").succeeds();
+    }
+    wait_for("cards", || has_first(&sway));
+    sway.znip("clear").succeeds();
+    wait_for("no cards", || !has_first(&sway));
+    assert!(sway.kept().is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn save_keeps_the_picture_and_ends_the_card() {
+    let mut sway = open();
+    sway.znip("screen").succeeds();
+    wait_for("card", || has_first(&sway));
+    save(&mut sway);
+    wait_for("saved file", || {
+        sway.kept().is_empty() && sway.saved().len() == 1
+    });
+    read(sway.saved()[0].to_str().unwrap()).has_window(0, 0, 641, 360);
+    wait_for("no card", || !has_first(&sway));
+
+    // With another setting the card stays.
+    rest(&mut sway);
+    sway.write_config("[cards]\nclose_after_use = false");
+    sway.znip("screen").succeeds();
+    wait_for("card", || has_first(&sway));
+    save(&mut sway);
+    wait_for("second file", || sway.saved().len() == 2);
+    assert_eq!(sway.kept().len(), 2);
+
+    // A failure is shown, and the card stays too.
+    sway.write_config("[save]\ndirectory = \"/proc/no\"");
+    sway.znip("screen").succeeds();
+    rest(&mut sway);
+    save(&mut sway);
+    wait_for("notification", || {
+        sway.notifications().contains("cannot save in /proc/no")
+    });
+    assert_eq!(sway.kept().len(), 4);
+    rest(&mut sway);
+    assert!(has_first(&sway));
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn the_other_card_moves_up_and_a_double_click_closes_only_one() {
+    let mut sway = open();
+    sway.znip("screen").succeeds();
+    sway.znip("screen").succeeds();
+    wait_for("two cards", || has_first(&sway) && has_second(&sway));
+    close(&mut sway);
+    sway.mouse(&["press", "release"]);
+    wait_for("one card", || !has_second(&sway));
+    assert_eq!(sway.kept().len(), 2);
+    std::thread::sleep(Duration::from_millis(450));
+    // Let go somewhere else, so it does not count.
+    sway.mouse(&["press", "move 300 100", "release"]);
+    assert_eq!(sway.kept().len(), 2);
+    close(&mut sway);
+    wait_for("no card", || sway.kept().is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_card_closes_after_its_timeout() {
+    let sway = open();
+    sway.write_config("[cards]\ntimeout = 1\nposition = \"top-right\"");
+    let start = Instant::now();
+    sway.znip("screen").succeeds();
+    // Now on the other side, over green.
+    wait_for("card", || {
+        sway.look().at(641 - 16 - 240 + 60, 16 + 20) == RED
+    });
+    wait_for("no card", || sway.kept().is_empty());
+    assert!(start.elapsed() >= Duration::from_secs(1));
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn cards_come_back_after_a_crash() {
+    let mut sway = open();
+    sway.znip("screen").succeeds();
+    sway.znip("screen").succeeds();
+    sway.kill_daemon();
+    wait_for("the end of the daemon", || sway.daemons() == 0);
+    sway.write_kept("1000.png", "damaged");
+    sway.write_kept("1001.part", "unfinished");
+    sway.write_kept("1002.json", "alone");
+    assert!(!has_first(&sway));
+    // Any command starts a new one.
+    sway.znip("screen --output none").fails(1, "no monitor");
+    wait_for("both cards", || has_first(&sway) && has_second(&sway));
+    assert_eq!(sway.kept().len(), 5);
+    save(&mut sway);
+    wait_for("saved file", || sway.saved().len() == 1);
+    read(sway.saved()[0].to_str().unwrap()).has_window(0, 0, 641, 360);
+    wait_for("one card", || !has_second(&sway));
+    // The user asked for it, so this also ends the damaged one.
+    sway.znip("clear").succeeds();
+    assert!(sway.kept().is_empty());
+
+    // Also if it comes before the others were read.
+    sway.znip("screen").succeeds();
+    sway.znip("quit").succeeds();
+    assert_eq!(sway.kept().len(), 2);
+    sway.znip("clear").succeeds();
+    wait_for("nothing", || sway.kept().is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_new_capture_outlives_clearing_the_old_ones() {
+    let sway = open();
+    sway.znip("screen").succeeds();
+    sway.znip("quit").succeeds();
+    // Enough to be busy with for a while.
+    let kept = sway.kept();
+    let first = kept.iter().find(|name| name.ends_with(".png")).unwrap();
+    let first = sway.waiting().join(first);
+    for id in 1000..1200 {
+        std::fs::copy(&first, sway.waiting().join(format!("{id}.png"))).unwrap();
+    }
+    sway.znip("clear").succeeds();
+    assert!(sway.kept().is_empty());
+    sway.znip("screen").succeeds();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(sway.kept().len(), 2);
+    assert!(has_first(&sway));
+    // Nor do captures that are written while others are closed leave anything.
+    for _ in 0..20 {
+        let captures: Vec<_> = (0..3).map(|_| sway.start_znip("screen")).collect();
+        sway.znip("clear").succeeds();
+        for capture in captures {
+            capture.done().succeeds();
+        }
+    }
+    sway.znip("clear").succeeds();
+    wait_for("nothing", || sway.kept().is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn clicks_beside_a_card_reach_the_window() {
+    let mut sway = open();
+    // The first use brings the mouse, and the window needs a moment to listen to it.
+    sway.mouse(&["move 500 100"]);
+    wait_for("mouse", || sway.count("enter") == 1);
+    sway.znip("screen").succeeds();
+    wait_for("card", || has_first(&sway));
+    // Above it, within the surface of the cards, and just beside it.
+    for (x, y) in [(100, 100), (LEFT - 4, TOP + 60), (LEFT + 244, TOP + 60)] {
+        let before = sway.count("click");
+        click(&mut sway, x, y);
+        wait_for(&format!("click at {x}, {y}"), || {
+            sway.count("click") == before + 1
+        });
+    }
+    let before = sway.count("click");
+    click(&mut sway, FIRST.0, FIRST.1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(sway.count("click"), before);
+    assert_eq!(sway.kept().len(), 2);
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn cards_survive_their_monitor() {
+    let sway = open();
+    sway.znip("screen").succeeds();
+    wait_for("card", || has_first(&sway));
+    sway.tell(&format!("output {MONITOR} disable"));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(sway.kept().len(), 2);
+    sway.tell(&format!("output {MONITOR} enable"));
+    wait_for("card", || has_first(&sway));
+    // On another one meanwhile, where this only checks that znip goes on.
+    sway.tell("create_output");
+    sway.tell(&format!("output {MONITOR} disable"));
+    sway.znip("screen --output HEADLESS-2").succeeds();
+    sway.tell(&format!("output {MONITOR} enable"));
+    wait_for("both cards", || has_first(&sway));
+    assert_eq!(sway.kept().len(), 4);
+}

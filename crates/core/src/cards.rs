@@ -519,6 +519,7 @@ mod tests {
             Act(Action),
             Finish(Action, bool),
             Clear,
+            Expire,
         }
         use Event::*;
         let events = [
@@ -532,11 +533,13 @@ mod tests {
             Finish(Action::Save, true),
             Finish(Action::Save, false),
             Clear,
+            Expire,
         ];
         let count = events.len();
         for order in 0..count.pow(5) * 2 {
             let mut settings = keep();
             settings.close_after_use = order % 2 == 0;
+            settings.timeout = 1;
             let hides = settings.close_after_use;
             let mut cards = cards(settings, &[]);
             let (mut written, mut asked, mut replies, mut discards) = (false, false, 0, 0);
@@ -564,6 +567,13 @@ mod tests {
                     Clear => {
                         asked = true;
                         cards.clear(0)
+                    }
+                    Expire => {
+                        // Only if nothing is under way.
+                        let is_idle = cards.next_expiry().is_some();
+                        assert!(!is_idle || (written && running.is_empty()));
+                        asked |= is_idle;
+                        cards.expire(u64::MAX)
                     }
                     // Cannot happen.
                     Written(_) | Finish(..) => continue,

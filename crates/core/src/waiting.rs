@@ -24,3 +24,15 @@ pub fn check_room(total: u64) -> Result<(), String> {
     let error = "waiting captures take up 500 MB. Save or close some, or run: znip clear";
     Err(error.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn there_is_a_limit() {
+        assert!(check_room(0).is_ok());
+        assert!(check_room(MAX_TOTAL - 1).is_ok());
+        assert!(check_room(MAX_TOTAL).unwrap_err().contains("znip clear"));
+    }
+}

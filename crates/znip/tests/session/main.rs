@@ -9,6 +9,7 @@
 )]
 
 mod capture;
+mod cards;
 mod sway;
 
 use std::io::{ErrorKind, Read, Write};
@@ -93,8 +94,10 @@ fn others_get_their_turn_in_a_flood() {
             }
         });
         let start = Instant::now();
-        sway.znip("clear").succeeds();
+        let clear = sway.znip("clear");
+        // First, or a failure would never end.
         is_over.store(true, Ordering::Relaxed);
+        clear.succeeds();
         assert!(start.elapsed() < Duration::from_secs(1));
     });
 }

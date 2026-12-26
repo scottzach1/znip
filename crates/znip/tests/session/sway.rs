@@ -26,7 +26,20 @@ output HEADLESS-2 resolution 400x300 position 641 0
 pub struct Sway {
     process: Child,
     windows: Vec<Child>,
+    pointer: Option<Child>,
     dir: PathBuf,
+}
+
+pub struct Picture {
+    width: usize,
+    rgb: Vec<u8>,
+}
+
+impl Picture {
+    pub fn at(&self, x: usize, y: usize) -> [u8; 3] {
+        let place = (y * self.width + x) * 3;
+        self.rgb[place..place + 3].try_into().unwrap()
+    }
 }
 
 /// A command that runs.
@@ -83,6 +96,7 @@ impl Sway {
         let sway = Self {
             process,
             windows: Vec::new(),
+            pointer: None,
             dir,
         };
         wait_for("display of sway", || sway.dir.join(DISPLAY).exists());
@@ -119,19 +133,86 @@ impl Sway {
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
+    fn helper(&self, name: &str) -> Command {
+        // Not next to the tests, which newer versions of Cargo keep elsewhere.
+        let build = Path::new(env!("CARGO_BIN_EXE_znip")).parent().unwrap();
+        let mut command = Command::new(build.join("examples").join(name));
+        command
+            .env("XDG_RUNTIME_DIR", &self.dir)
+            .env("WAYLAND_DISPLAY", DISPLAY)
+            .env_remove("WAYLAND_SOCKET");
+        command
+    }
+
+    /// Does something with a mouse: `move X Y`, `press` or `release`.
+    pub fn mouse(&mut self, actions: &[&str]) {
+        if self.pointer.is_none() {
+            let mut helper = self.helper("pointer");
+            let helper = helper.stdin(Stdio::piped()).stdout(Stdio::piped());
+            self.pointer = Some(helper.spawn().expect("no pointer"));
+        }
+        let pointer = self.pointer.as_mut().unwrap();
+        for action in actions {
+            let to = pointer.stdin.as_mut().unwrap();
+            writeln!(to, "{action}").unwrap();
+            // It answers when the compositor has it.
+            let mut answer = [0; 1];
+            let from = pointer.stdout.as_mut().unwrap();
+            from.read_exact(&mut answer).unwrap();
+        }
+    }
+
+    /// What is on the first monitor, seen by another program.
+    pub fn look(&self) -> Picture {
+        let output = Command::new("grim")
+            .args(["-t", "ppm", "-o", FIRST, "-"])
+            .env("XDG_RUNTIME_DIR", &self.dir)
+            .env("WAYLAND_DISPLAY", DISPLAY)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        // Three lines: P6, the size and 255.
+        let mut parts = output.stdout.splitn(4, |&byte| byte == b'\n');
+        let size = parts.nth(1).unwrap().to_vec();
+        let size = String::from_utf8(size).unwrap();
+        let (width, _) = size.split_once(' ').unwrap();
+        Picture {
+            width: width.parse().unwrap(),
+            rgb: parts.nth(1).unwrap().to_vec(),
+        }
+    }
+
+    /// The files of captures that wait.
+    pub fn kept(&self) -> Vec<String> {
+        let folder = fs::read_dir(self.waiting());
+        let name = |file: std::io::Result<fs::DirEntry>| {
+            let name = file.unwrap().file_name().into_string();
+            name.unwrap()
+        };
+        let mut names: Vec<_> = folder.unwrap().map(name).collect();
+        names.sort();
+        names
+    }
+
+    /// The folder for them.
+    pub fn waiting(&self) -> PathBuf {
+        self.dir.join(format!("znip-{DISPLAY}"))
+    }
+
+    pub fn write_kept(&self, name: &str, text: &str) {
+        fs::write(self.waiting().join(name), text).unwrap();
+    }
+
     /// Opens a window with four colours and waits until it is there.
     pub fn open(&mut self, app_id: &str) {
         // A new file, as earlier windows still write into theirs.
         let size = self.dir.join("size");
         let _ = fs::remove_file(&size);
-        // Not next to the tests, which newer versions of Cargo keep elsewhere.
-        let build = Path::new(env!("CARGO_BIN_EXE_znip")).parent().unwrap();
-        let window = Command::new(build.join("examples/window"))
+        let window = self
+            .helper("window")
             .arg(app_id)
-            .env("XDG_RUNTIME_DIR", &self.dir)
-            .env("WAYLAND_DISPLAY", DISPLAY)
-            .env_remove("WAYLAND_SOCKET")
             .stdout(fs::File::create(size).unwrap())
+            .stderr(fs::File::create(self.dir.join("clicks")).unwrap())
             .spawn();
         self.windows.push(window.expect("cannot open a window"));
         wait_for("window", || {
@@ -140,6 +221,12 @@ impl Sway {
         });
         let rect = &self.focused_window().unwrap()["rect"];
         self.wait_for_size(&rect["width"], &rect["height"]);
+    }
+
+    /// How often the mouse did this to the newest window: `enter` or `click`.
+    pub fn count(&self, what: &str) -> usize {
+        let events = fs::read_to_string(self.dir.join("clicks")).unwrap();
+        events.lines().filter(|line| *line == what).count()
     }
 
     /// Waits until the newest window has drawn itself with this size.
@@ -250,7 +337,7 @@ impl Sway {
 
 impl Drop for Sway {
     fn drop(&mut self) {
-        for window in &mut self.windows {
+        for window in self.windows.iter_mut().chain(&mut self.pointer) {
             let _ = window.kill();
             let _ = window.wait();
         }
@@ -258,7 +345,7 @@ impl Drop for Sway {
         let _ = self.process.wait();
         // Daemons end by themselves then, but after a failure one may hang.
         if std::thread::panicking() {
-            for log in ["sway.log", &format!("znip-{DISPLAY}.log")] {
+            for log in ["sway.log", &format!("znip-{DISPLAY}.log"), "notified"] {
                 let text = fs::read_to_string(self.dir.join(log));
                 eprintln!("{log}:\n{}", text.unwrap_or_default());
             }
@@ -271,7 +358,8 @@ impl Drop for Sway {
 }
 
 impl Started {
-    pub fn done(self) -> Finished {
+    pub fn done(mut self) -> Finished {
+        wait_for("end of a command", || self.0.try_wait().unwrap().is_some());
         Finished(self.0.wait_with_output().unwrap())
     }
 }

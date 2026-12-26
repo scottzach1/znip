@@ -1,9 +1,11 @@
-//! The background process: its event loop, and the steps of a capture.
+//! The background process: its event loop, and what happens to the cards.
 
-use crate::capture::{Capture, Pixels, Progress};
+use crate::card_view::CardView;
+use crate::client;
 use crate::desktop::Desktop;
+use crate::jobs::{Job, Read};
 use crate::socket::{self, Client, Session};
-use crate::store;
+use crate::store::{self, Folder};
 use crate::wayland::{self, Wayland};
 use crate::work::{self, Finished};
 use calloop::channel::{self, Channel, Sender};
@@ -12,37 +14,52 @@ use calloop::{EventLoop, LoopHandle, RegistrationToken};
 use calloop_wayland_source::WaylandSource;
 use jiff::ZonedDateTime;
 use std::collections::{HashMap, VecDeque};
-use std::fs::OpenOptions;
-use std::io::{IsTerminal, Read};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::fs::{File, OpenOptions};
+use std::io::IsTerminal;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use wayland_client::{Connection, EventQueue};
 use znip_core::bspwm::Window;
-use znip_core::config::{self, Config};
-use znip_core::geometry::Rect;
-use znip_core::message::{self, Done, Failure, Request, Target};
+use znip_core::cards::{self, Action, CardId, Cards, Effect};
+use znip_core::config::Config;
+use znip_core::geometry::{Rect, Size};
+use znip_core::message::{self, Done, Request};
 use znip_core::name;
+use znip_core::picture::Picture;
+use znip_core::waiting::Waiting;
 
 /// How many captures may wait for the one under way.
 const MAX_WAITING: usize = 5;
-/// How many pictures may be compressed at once, as each takes up to 500 MB.
-const MAX_SAVING: usize = 3;
-/// How long the window manager or the compositor may take for a step. A monitor that
-/// sleeps never delivers a frame.
-const PATIENCE: Duration = Duration::from_secs(5);
 
 pub struct App {
     pub wayland: Wayland,
-    handle: LoopHandle<'static, App>,
-    desktop: Desktop,
-    workers: Sender<Finished<Output>>,
-    /// The last number given to a step or a worker.
-    last_id: u64,
-    job: Option<Job>,
+    pub config: Config,
+    pub desktop: Desktop,
+    pub folder: Folder,
+    pub workers: Sender<Finished<Output>>,
+    pub job: Option<Job>,
     /// Ends the step under way if it takes too long.
-    limit: Option<RegistrationToken>,
-    waiting: VecDeque<(Client, message::Capture)>,
-    /// Who waits for which worker that saves.
-    saving: HashMap<u64, Client>,
+    pub limit: Option<RegistrationToken>,
+    pub waiting: VecDeque<(Client, message::Capture)>,
+    pub cards: Cards,
+    pub view: CardView,
+    /// What the cards show.
+    pub pictures: HashMap<CardId, Picture>,
+    pub about: HashMap<CardId, Waiting>,
+    /// The commands that wait for a card.
+    pub clients: HashMap<CardId, Client>,
+    handle: LoopHandle<'static, App>,
+    /// Workers that have to finish before the daemon may end.
+    tasks: HashMap<u64, Task>,
+    /// The last number given to a step, a worker or a card.
+    last_id: u64,
+    started: Instant,
+    /// When a card times out next.
+    alarm: Option<(u64, RegistrationToken)>,
+    /// Captures in the folder that cannot be shown.
+    damaged: Vec<CardId>,
+    /// Those that a worker is still reading, unless they are to be closed.
+    finding: Vec<CardId>,
     is_ending: bool,
     /// Whoever asked the daemon to end. They are told once it has.
     quitting: Vec<Client>,
@@ -50,29 +67,33 @@ pub struct App {
     late: Vec<Client>,
 }
 
-/// The capture under way.
-struct Job {
-    client: Client,
-    config: Config,
-    /// For the file name: an app id, or `screen`.
-    subject: String,
-    /// A new one for every step, so that nothing late counts for the next.
-    id: u64,
-    step: Step,
-}
-
-#[expect(clippy::large_enum_variant, reason = "there is only ever one")]
-enum Step {
-    /// A worker asks the window manager.
-    Asking,
-    Capturing(Capture),
+/// What a worker does that is not a step of a capture.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Task {
+    Write(CardId),
+    Save(CardId),
+    /// Read the captures from before a restart.
+    Find,
 }
 
 /// What workers find out or do.
-enum Output {
-    Window(Result<Window, String>),
+pub enum Output {
+    /// Also the monitor with the focus, if there are several.
+    Window(Result<Window, String>, Option<Rect>),
     Monitor(Result<Rect, String>),
-    Saved(Result<PathBuf, String>),
+    Read(Result<Read, String>),
+    Written(Result<(), String>),
+    /// The path of the file.
+    Saved(Result<String, String>),
+    Found(Vec<Found>, Vec<CardId>),
+}
+
+/// A capture from before a restart.
+pub struct Found {
+    id: CardId,
+    size: Size,
+    thumbnail: Picture,
+    about: Waiting,
 }
 
 /// Runs until `znip quit` or the end of the compositor. Returns at once if there is
@@ -94,27 +115,46 @@ pub fn run(session: &Session) -> Result<(), String> {
     let mut event_loop: EventLoop<App> = EventLoop::try_new().map_err(|e| e.to_string())?;
     let handle = event_loop.handle();
     let (workers, results) = channel::channel();
+    let folder = Folder::open(session.waiting())?;
+    let found = folder.ids();
     let mut app = App {
         wayland,
-        handle: handle.clone(),
+        config: Config::default(),
         desktop: Desktop::new(session),
+        folder,
         workers,
-        last_id: 0,
         job: None,
         limit: None,
         waiting: VecDeque::new(),
-        saving: HashMap::new(),
+        cards: Cards::default(),
+        view: CardView::default(),
+        pictures: HashMap::new(),
+        about: HashMap::new(),
+        clients: HashMap::new(),
+        handle: handle.clone(),
+        tasks: HashMap::new(),
+        last_id: found.last().copied().unwrap_or(0),
+        started: Instant::now(),
+        alarm: None,
+        damaged: Vec::new(),
+        finding: Vec::new(),
         is_ending: false,
         quitting: Vec::new(),
         late: Vec::new(),
     };
+    // A mistake in it is reported by the next capture.
+    if let Ok(config) = store::read_config() {
+        app.configure(config);
+    }
     let compositor = connect(connection, events, &mut app)?;
     receive(results, &handle)?;
+    app.find(found);
     // Last, so that nobody reaches a daemon that cannot start.
     let listener = socket::listen(session, &handle)?;
 
     let mut result = Ok(());
-    while !app.is_ending || !app.saving.is_empty() {
+    while !app.is_ending || app.has_to_write() {
+        app.refresh();
         let Err(error) = event_loop.dispatch(None, &mut app) else {
             continue;
         };
@@ -141,8 +181,8 @@ pub fn run(session: &Session) -> Result<(), String> {
 
 /// Learns about the monitors and windows, and lets the event loop follow them.
 fn connect(
-    connection: wayland_client::Connection,
-    mut events: wayland_client::EventQueue<App>,
+    connection: Connection,
+    mut events: EventQueue<App>,
     app: &mut App,
 ) -> Result<RegistrationToken, String> {
     // The first brings the objects, and the second what they say about themselves.
@@ -160,8 +200,11 @@ fn receive(
     handle: &LoopHandle<'static, App>,
 ) -> Result<(), String> {
     let token = handle.insert_source(results, |event, (), app| {
-        if let channel::Event::Msg(finished) = event {
-            app.on_worker(finished);
+        if let channel::Event::Msg(Finished { id, result }) = event {
+            match app.tasks.remove(&id) {
+                Some(task) => app.on_task(task, result),
+                None => app.on_step(id, result),
+            }
         }
     });
     token.map(drop).map_err(|error| error.to_string())
@@ -180,7 +223,10 @@ impl App {
                 self.end();
             }
             _ if self.is_ending => self.late.push(client),
-            Request::Clear => client.reply(Ok(Done::default())),
+            Request::Clear => {
+                self.clear();
+                client.reply(Ok(Done::default()));
+            }
             Request::Capture(_) if self.waiting.len() >= MAX_WAITING => {
                 client.fail("too many captures are waiting");
             }
@@ -191,252 +237,206 @@ impl App {
         }
     }
 
-    /// Ends all captures. What was captured already is still saved.
+    /// Ends all captures that have no card yet. The others are still written.
     fn end(&mut self) {
         self.is_ending = true;
-        let waiting = self.waiting.drain(..).map(|(client, _)| client);
-        for client in waiting.chain(self.job.take().map(|job| job.client)) {
-            client.fail("the background process ended");
-        }
+        self.end_jobs();
     }
 
-    /// Starts captures until one is under way or none are left. With too many pictures
-    /// still to save, the end of the next one calls this again.
-    fn next(&mut self) {
-        if self.job.is_none() {
-            self.stop_limit();
-        }
-        while self.job.is_none()
-            && self.saving.len() < MAX_SAVING
-            && let Some((client, capture)) = self.waiting.pop_front()
-        {
-            let config = match read_config() {
-                Ok(config) => config,
-                Err(error) => {
-                    client.reply(Err(Failure::Config(error)));
-                    continue;
-                }
-            };
-            match self.start(&capture) {
-                Ok(step) => {
-                    let id = self.follow_step();
-                    self.job = Some(Job {
-                        client,
-                        config,
-                        subject: "screen".into(),
-                        id,
-                        step,
-                    });
-                    self.ask(id, &capture.target);
-                }
-                Err(error) => client.fail(&error),
-            }
-        }
+    pub fn configure(&mut self, config: Config) {
+        self.cards.configure(config.cards.clone());
+        self.config = config;
     }
 
-    /// The first step of a capture.
-    fn start(&self, capture: &message::Capture) -> Result<Step, String> {
-        if capture.copy {
-            return Err("znip cannot copy yet".into());
-        }
-        let output = match &capture.target {
-            Target::Pick | Target::Region => return Err("znip cannot do that yet".into()),
-            Target::Window => return Ok(Step::Asking),
-            Target::Screen { output: Some(name) } => {
-                let mut outputs = self.wayland.outputs();
-                let named = outputs.find(|(_, info)| info.name.as_ref() == Some(name));
-                named.ok_or("there is no monitor with that name")?.0
-            }
-            Target::Screen { output: None } => {
-                let mut outputs = self.wayland.outputs();
-                let first = outputs.next().ok_or("there is no monitor")?.0;
-                if outputs.next().is_some() {
-                    return Ok(Step::Asking);
-                }
-                first
-            }
-        };
-        Ok(Step::Capturing(Capture::of_output(&self.wayland, &output)))
-    }
-
-    /// Asks the window manager if the capture has to know.
-    fn ask(&self, id: u64, target: &Target) {
-        if !matches!(
-            self.job,
-            Some(Job {
-                step: Step::Asking,
-                ..
-            })
-        ) {
-            return;
-        }
-        let desktop = self.desktop.clone();
-        let is_window = *target == Target::Window;
-        work::start(&self.workers, id, move || {
-            if is_window {
-                Output::Window(desktop.focused_window())
-            } else {
-                Output::Monitor(desktop.focused_monitor())
-            }
-        });
-    }
-
-    fn new_id(&mut self) -> u64 {
+    pub fn new_id(&mut self) -> u64 {
         self.last_id += 1;
         self.last_id
     }
 
-    /// Gives a step its number, and ends the capture if it takes too long.
-    fn follow_step(&mut self) -> u64 {
+    /// Milliseconds since the start.
+    pub fn now(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Shows the cards as they are now, and wakes up when the next one times out.
+    pub fn refresh(&mut self) {
+        let is_hidden = self.hides_cards();
+        let now = self.now();
+        self.view
+            .refresh(&self.wayland, &self.cards, &self.pictures, is_hidden, now);
+        let next = self.cards.next_expiry();
+        if next == self.alarm.map(|(time, _)| time) {
+            return;
+        }
+        if let Some((_, token)) = self.alarm.take() {
+            self.handle.remove(token);
+        }
+        if let Some(time) = next {
+            let wait = Duration::from_millis(time.saturating_sub(self.now()));
+            let timer = Timer::from_duration(wait);
+            let token = self.handle.insert_source(timer, |_, (), app| {
+                app.alarm = None;
+                let effects = app.cards.expire(app.now());
+                app.carry_out(effects);
+                TimeoutAction::Drop
+            });
+            self.alarm = token.ok().map(|token| (time, token));
+        }
+    }
+
+    /// Runs a worker that has to finish before the daemon may end.
+    pub fn begin(&mut self, task: Task, work: impl FnOnce() -> Output + Send + 'static) {
         let id = self.new_id();
-        self.stop_limit();
-        let timer = Timer::from_duration(PATIENCE);
-        let token = self.handle.insert_source(timer, move |_, (), app| {
-            // This one ends by itself.
-            app.limit = None;
-            match &app.job {
-                Some(job) if job.id == id => app.fail(match job.step {
-                    Step::Asking => "zbspwm takes too long to answer",
-                    Step::Capturing(_) => "the capture takes too long. Is the monitor on?",
-                }),
-                _ => {}
+        self.tasks.insert(id, task);
+        work::start(&self.workers, id, work);
+    }
+
+    /// Whether files are still being written. Reading old ones can stop at any time.
+    fn has_to_write(&self) -> bool {
+        self.tasks.values().any(|task| *task != Task::Find)
+    }
+
+    /// How many new pictures are still being written.
+    pub fn writing(&self) -> usize {
+        let is_write = |task: &&Task| matches!(task, Task::Write(_));
+        self.tasks.values().filter(is_write).count()
+    }
+
+    fn on_task(&mut self, task: Task, result: Option<Output>) {
+        let now = self.now();
+        let effects = match (task, result) {
+            (Task::Write(card), Some(Output::Written(result))) => {
+                self.cards.written(card, result, now)
             }
-            TimeoutAction::Drop
-        });
-        match token {
-            Ok(token) => self.limit = Some(token),
-            Err(error) => eprintln!("znip: cannot limit the time for a capture: {error}"),
-        }
-        id
-    }
-
-    fn stop_limit(&mut self) {
-        if let Some(limit) = self.limit.take() {
-            self.handle.remove(limit);
-        }
-    }
-
-    /// Ends the capture under way, from whichever step.
-    fn fail(&mut self, error: &str) {
-        if let Some(job) = self.job.take() {
-            job.client.fail(error);
-        }
+            (Task::Write(card), _) => {
+                let error = Err("keeping the capture crashed".into());
+                self.cards.written(card, error, now)
+            }
+            (Task::Save(card), Some(Output::Saved(result))) => {
+                self.cards.finish(card, Action::Save, result.map(Some), now)
+            }
+            (Task::Save(card), _) => {
+                let error = Err("saving crashed".into());
+                self.cards.finish(card, Action::Save, error, now)
+            }
+            (Task::Find, Some(Output::Found(found, damaged))) => {
+                let wanted = std::mem::take(&mut self.finding);
+                self.damaged = damaged;
+                self.damaged.retain(|id| wanted.contains(id));
+                self.show_found(found, &wanted);
+                Vec::new()
+            }
+            (Task::Find, _) => Vec::new(),
+        };
+        self.carry_out(effects);
+        // It may have waited for fewer pictures to write.
         self.next();
     }
 
-    fn on_worker(&mut self, finished: Finished<Output>) {
-        let Finished { id, result } = finished;
-        if let Some(client) = self.saving.remove(&id) {
-            match result {
-                Some(Output::Saved(Ok(path))) => client.reply(Ok(Done {
-                    saved: Some(path.to_string_lossy().into()),
-                })),
-                Some(Output::Saved(Err(error))) => client.fail(&error),
-                _ => client.fail("saving crashed"),
-            }
-            self.next();
-        } else if self.job.as_ref().is_some_and(|job| job.id == id) {
-            let capture = match result {
-                Some(Output::Window(answer)) => answer.and_then(|window| self.window(window)),
-                Some(Output::Monitor(answer)) => answer.and_then(|place| self.monitor(place)),
-                _ => Err("asking the window manager crashed".into()),
-            };
-            match capture {
-                Ok((capture, subject)) => {
-                    let id = self.follow_step();
-                    if let Some(job) = &mut self.job {
-                        job.id = id;
-                        job.step = Step::Capturing(capture);
-                        job.subject = subject.unwrap_or(std::mem::take(&mut job.subject));
+    /// Does what the cards decided.
+    pub fn carry_out(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::Copy(card) => {
+                    let error = Err("znip cannot copy yet".into());
+                    let now = self.now();
+                    let effects = self.cards.finish(card, Action::Copy, error, now);
+                    self.carry_out(effects);
+                }
+                Effect::Save(card) => self.save(card),
+                Effect::Discard(card) => {
+                    self.pictures.remove(&card);
+                    self.about.remove(&card);
+                    self.folder.remove(card);
+                }
+                Effect::Reply(card, result) => {
+                    if let Some(client) = self.clients.remove(&card) {
+                        client.reply(result);
                     }
                 }
-                Err(error) => self.fail(&error),
+                Effect::Report(error) => client::notify(&error),
             }
         }
     }
 
-    fn window(&self, window: Window) -> Result<(Capture, Option<String>), String> {
-        let found = self.wayland.window(&window.identifier);
-        let found = found.ok_or("the compositor does not know the focused window")?;
-        let capture = Capture::of_window(&self.wayland, found)?;
-        Ok((capture, Some(window.app_id)))
-    }
-
-    fn monitor(&self, place: Rect) -> Result<(Capture, Option<String>), String> {
-        let mut outputs = self.wayland.outputs();
-        let at = |(_, info): &(_, smithay_client_toolkit::output::OutputInfo)| {
-            info.logical_position == Some((place.x, place.y))
+    /// Copies a waiting capture into the user's folder.
+    fn save(&mut self, card: CardId) {
+        let config = self.config.clone();
+        let about = self.about.get(&card).cloned();
+        let picture = self.folder.picture(card);
+        let save = move || {
+            let about = about.ok_or("the capture is gone")?;
+            let home = std::env::var("HOME").ok();
+            let directory = config.directory(home.as_deref())?;
+            let taken = about.taken.parse().unwrap_or_else(|_| ZonedDateTime::now());
+            let stem = name::stem(&config.save.filename, &about.subject, &taken)?;
+            let path = store::save(Path::new(&directory), &stem, |to| {
+                let copy = File::open(&picture).and_then(|mut from| std::io::copy(&mut from, to));
+                copy.map(drop)
+                    .map_err(|error| format!("cannot save the picture: {error}"))
+            })?;
+            Ok(path.to_string_lossy().into())
         };
-        let (output, _) = outputs
-            .find(at)
-            .ok_or("the compositor does not know the focused monitor")?;
-        Ok((Capture::of_output(&self.wayland, &output), None))
+        self.begin(Task::Save(card), move || Output::Saved(save()));
     }
 
-    /// Passes an event on to the capture that it is for.
-    pub fn on_capture(&mut self, event: impl FnOnce(&Wayland, &mut Capture) -> Option<Progress>) {
-        let Some(Job {
-            step: Step::Capturing(capture),
-            ..
-        }) = &mut self.job
-        else {
+    /// Closes everything, also what a restart has found.
+    fn clear(&mut self) {
+        for id in self.damaged.drain(..).chain(self.finding.drain(..)) {
+            self.folder.remove(id);
+        }
+        let effects = self.cards.clear(self.now());
+        self.carry_out(effects);
+    }
+
+    /// Reads the captures from before a restart.
+    fn find(&mut self, ids: Vec<CardId>) {
+        if ids.is_empty() {
             return;
-        };
-        match event(&self.wayland, capture) {
-            None | Some(Progress::Waiting) => {}
-            Some(Progress::Failed(error)) => self.fail(&error),
-            Some(Progress::Done(pixels)) => {
-                if let Some(job) = self.job.take() {
-                    self.save(job, pixels);
-                }
-                self.next();
-            }
         }
-    }
-
-    fn save(&mut self, job: Job, pixels: Pixels) {
-        let now = ZonedDateTime::now();
-        let id = self.new_id();
-        self.saving.insert(id, job.client);
-        let (config, subject) = (job.config, job.subject);
-        work::start(&self.workers, id, move || {
-            let save = || {
-                let home = std::env::var("HOME").ok();
-                let directory = config.directory(home.as_deref())?;
-                let stem = name::stem(&config.save.filename, &subject, &now)?;
-                let picture = pixels.read()?;
-                store::save(Path::new(&directory), &stem, |file| {
-                    store::write_png(&picture, file)
-                })
-            };
-            Output::Saved(save())
+        self.finding.clone_from(&ids);
+        let folder = self.folder.clone();
+        let scales = self.wayland.outputs().map(|(_, info)| info.scale_factor);
+        let scale = scales.max().unwrap_or(1).clamp(1, 4).unsigned_abs();
+        self.begin(Task::Find, move || {
+            let (mut found, mut damaged) = (Vec::new(), Vec::new());
+            for id in ids {
+                match folder.read(id) {
+                    Ok((picture, about)) => found.push(Found {
+                        id,
+                        size: picture.size,
+                        thumbnail: picture.shrink(cards::thumbnail(picture.size, scale)),
+                        about: about.unwrap_or_else(|| Waiting {
+                            subject: "capture".into(),
+                            taken: ZonedDateTime::now().to_string(),
+                            output: String::new(),
+                        }),
+                    }),
+                    Err(error) => {
+                        eprintln!("znip: cannot show waiting capture {id}: {error}");
+                        damaged.push(id);
+                    }
+                }
+            }
+            Output::Found(found, damaged)
         });
     }
-}
 
-/// Reads the config, which does not have to exist.
-fn read_config() -> Result<Config, String> {
-    let variable = |name| std::env::var_os(name).map(PathBuf::from);
-    let absolute = |path: &PathBuf| path.is_absolute();
-    let home = || Some(variable("HOME").filter(absolute)?.join(".config"));
-    let folder = variable("XDG_CONFIG_HOME").filter(absolute).or_else(home);
-    let Some(folder) = folder else {
-        return Ok(Config::default());
-    };
-    let error = |error: std::io::Error| format!("cannot read config.toml: {error}");
-    let path = folder.join("znip/config.toml");
-    let found = match std::fs::metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
-        found => found.map_err(error)?,
-    };
-    // A pipe could be endless, and make the daemon wait.
-    if !found.is_file() {
-        return Err("config.toml is not a file".into());
+    fn show_found(&mut self, found: Vec<Found>, wanted: &[CardId]) {
+        let now = self.now();
+        for Found {
+            id,
+            size,
+            thumbnail,
+            about,
+        } in found
+        {
+            if !wanted.contains(&id) {
+                continue;
+            }
+            self.cards.restore(id, size, about.output.clone(), now);
+            self.pictures.insert(id, thumbnail);
+            self.about.insert(id, about);
+        }
     }
-    let mut text = Vec::new();
-    let file = std::fs::File::open(&path).map_err(error)?;
-    file.take(config::MAX_BYTES as u64 + 1)
-        .read_to_end(&mut text)
-        .map_err(error)?;
-    Config::read(&text).map_err(|error| format!("config.toml: {error}"))
 }

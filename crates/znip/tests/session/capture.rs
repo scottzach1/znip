@@ -10,14 +10,14 @@ const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 const WHITE: [u8; 3] = [255; 3];
 
-struct Saved {
-    width: usize,
-    height: usize,
-    rgb: Vec<u8>,
+pub struct Saved {
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<u8>,
 }
 
 /// Reads the file that a command says it has saved.
-fn read(output: &str) -> Saved {
+pub fn read(output: &str) -> Saved {
     let file = File::open(output.trim_end()).unwrap();
     let mode = file.metadata().unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
@@ -35,7 +35,7 @@ fn read(output: &str) -> Saved {
 impl Saved {
     /// Checks every pixel for the four quarters of the test's window, which is at `x`
     /// and `y` with this size.
-    fn has_window(&self, x: usize, y: usize, width: usize, height: usize) {
+    pub fn has_window(&self, x: usize, y: usize, width: usize, height: usize) {
         assert!(x + width <= self.width && y + height <= self.height);
         for row in 0..height {
             for column in 0..width {
@@ -68,7 +68,7 @@ fn a_screen_has_every_pixel() {
     let mut sway = Sway::start();
     sway.open("test");
     // The only monitor, so nobody has to be asked.
-    let saved = read(&sway.znip("screen").succeeds());
+    let saved = read(&sway.znip("screen --save").succeeds());
     assert_eq!((saved.width, saved.height), (641, 360));
     saved.has_window(0, 0, 641, 360);
     assert!(
@@ -101,7 +101,7 @@ fn a_window_is_captured_without_what_covers_it() {
     sway.open("above");
     sway.tell("fullscreen enable");
     let zbspwm = sway.stand_in(hidden);
-    let output = sway.znip("window").succeeds();
+    let output = sway.znip("window --save").succeeds();
     zbspwm.join().unwrap();
     assert!(output.contains("/_a_b_20"), "{output}");
     // The one above has the same colours, but another size.
@@ -128,7 +128,7 @@ fn a_turned_monitor_is_the_right_way_up() {
         let is_turned = transform.contains("90") || transform.contains("270");
         let (width, height) = if is_turned { (360, 641) } else { (641, 360) };
         sway.wait_for_size(width, height);
-        let saved = read(&sway.znip("screen").succeeds());
+        let saved = read(&sway.znip("screen --save").succeeds());
         assert_eq!((saved.width, saved.height), (width, height), "{transform}");
         saved.has_window(0, 0, width, height);
     }
@@ -152,13 +152,13 @@ fn the_focused_or_the_named_monitor_of_two() {
         answer.to_string().into_bytes()
     };
     wait_for("second monitor", || {
-        sway.znip("screen --output HEADLESS-2").is_ok()
+        sway.znip("screen --save --output HEADLESS-2").is_ok()
     });
-    assert!(is_second("screen --output HEADLESS-2"));
-    assert!(!is_second("screen --output HEADLESS-1"));
+    assert!(is_second("screen --save --output HEADLESS-2"));
+    assert!(!is_second("screen --save --output HEADLESS-1"));
     for (x, expected) in [(641, true), (0, false)] {
         let zbspwm = sway.stand_in(answer(x));
-        assert_eq!(is_second("screen"), expected);
+        assert_eq!(is_second("screen --save"), expected);
         assert_eq!(zbspwm.join().unwrap(), "query\0-T\0-m\0focused\0");
     }
     let zbspwm = sway.stand_in(answer(5));
@@ -182,13 +182,14 @@ fn failures_save_nothing_and_the_next_capture_works() {
     zbspwm.join().unwrap();
 
     sway.write_config("[save]\ndirectory = \"/proc/no\"");
-    sway.znip("screen").fails(1, "cannot save in /proc/no");
+    sway.znip("screen --save")
+        .fails(1, "cannot save in /proc/no");
     sway.write_config("[cards]\nposition = \"left\"");
     sway.znip("screen").fails(2, "position");
     assert!(sway.saved().is_empty());
 
     sway.write_config("[save]\nfilename = \"shot\"");
-    let commands: Vec<_> = (0..4).map(|_| sway.start_znip("screen")).collect();
+    let commands: Vec<_> = (0..4).map(|_| sway.start_znip("screen --save")).collect();
     for command in commands {
         command.done().succeeds();
     }
@@ -208,7 +209,7 @@ fn a_silent_window_manager_and_a_sleeping_monitor_do_not_block() {
     // Accepts, but never answers.
     let socket = sway.socket().with_file_name("zbspwm-wayland-1.sock");
     let _silent = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-    let commands: Vec<_> = (0..7).map(|_| sway.start_znip("window")).collect();
+    let commands: Vec<_> = (0..7).map(|_| sway.start_znip("window --save")).collect();
     wait_for("a refused command", || {
         sway.notifications().contains("too many captures")
     });
@@ -224,7 +225,7 @@ fn a_silent_window_manager_and_a_sleeping_monitor_do_not_block() {
     sway.tell(&format!("output {FIRST} power off"));
     sway.znip("screen").fails(1, "Is the monitor on?");
     sway.tell(&format!("output {FIRST} power on"));
-    read(&sway.znip("screen").succeeds());
+    read(&sway.znip("screen --save").succeeds());
     fs::remove_file(socket).unwrap();
 }
 
@@ -234,7 +235,7 @@ fn quit_waits_for_files_and_ends_the_rest() {
     let sway = Sway::start();
     let mut expected = 0;
     for _ in 0..10 {
-        let captures: Vec<_> = (0..4).map(|_| sway.start_znip("screen")).collect();
+        let captures: Vec<_> = (0..4).map(|_| sway.start_znip("screen --save")).collect();
         std::thread::sleep(std::time::Duration::from_millis(15));
         let quit = sway.start_znip("quit");
         // One that comes too late asks the next daemon.
@@ -265,7 +266,7 @@ fn a_window_can_change_its_size_meanwhile() {
     sway.tell("floating enable");
     for round in 0..40 {
         let zbspwm = sway.stand_in(window_answer(&sway));
-        let capture = sway.start_znip("window");
+        let capture = sway.start_znip("window --save");
         // Fewer than it tries.
         for step in 0..2 {
             let width = 200 + (round * 7 + step * 31) % 300;

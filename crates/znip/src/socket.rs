@@ -71,6 +71,11 @@ impl Session {
         self.file("sock")
     }
 
+    /// The folder for captures that wait.
+    pub fn waiting(&self) -> PathBuf {
+        self.dir.join(format!("znip-{}", self.display))
+    }
+
     /// Where a zbspwm that manages this compositor listens.
     pub fn zbspwm(&self) -> PathBuf {
         self.dir.join(format!("zbspwm-{}.sock", self.display))

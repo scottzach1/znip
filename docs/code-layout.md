@@ -22,7 +22,8 @@ crates/znip/src/
   main.rs                 picks the command or the daemon
   cli.rs                  arguments, exit codes
   client.rs               reaching or starting the daemon, notify-send
-  daemon.rs               App, the event loop, and jobs
+  daemon.rs               App, the event loop, and doing what the cards decide
+  jobs.rs                 the steps from a command to a card
   socket.rs               lock, listener, reading requests, sending replies
   wayland.rs              globals, monitors, and the traits of the toolkit
   capture.rs              frames of monitors or a window
@@ -31,12 +32,11 @@ crates/znip/src/
   draw.rs                 icons, buttons, rounded pictures
   clipboard.rs            sources, and answering programs that paste
   desktop.rs              asks zbspwm, on a worker
-  store.rs                waiting captures and saved files
+  store.rs                config, waiting captures and saved files
   work.rs                 worker threads, and their way back to the event loop
 
 crates/znip/tests/session/  runs znip in a headless Sway, with a stand-in for zbspwm
-crates/znip/examples/     helpers for that: a window with known colours, and later a
-                          pointer and a program that pastes
+crates/znip/examples/     helpers for that: a window with known colours, and a mouse
 ```
 
 ## Types that hold it together
@@ -53,14 +53,17 @@ enum Failure { Failed(String), Config(String), Cancelled }   // exit codes 1, 2,
 struct Picture { size: Size, rgb: Vec<u8> }
 
 // core::cards
-struct Card { id: CardId, state: CardState, hidden: bool, thumbnail: Size, output: String }
-enum CardState {
-    Making { then: Vec<Action> },   // the PNG is not in the waiting folder yet
-    Waiting,
-    Saving,                         // the copy in the user's folder is not finished
+struct Card {
+    id: CardId,
+    output: String,
+    is_written: bool,       // to the waiting folder. Nothing is done with it before that
+    wanted: Vec<Action>,    // clicked or asked for, to do then
+    running: Vec<Action>,   // begun and not finished
+    is_leaving: bool,       // out of sight, and gone when nothing is left to do
+    ...
 }
 enum Action { Copy, Save, Close }
-enum Effect { Copy(CardId), Save(CardId), Discard(CardId), Reply(CardId, Result<Done, Failure>), Redraw }
+enum Effect { Copy(CardId), Save(CardId), Discard(CardId), Reply(CardId, Result<Done, Failure>), Report(String) }
 ```
 
 `Cards` takes clicks, results of workers and the time, and answers with effects and the
@@ -69,7 +72,7 @@ so that rule 3 of the [scope](scope.md#principles) can be tested without a compo
 
 - `Discard` follows only from Close, `znip clear`, a timeout, or a Save or Copy that has
   succeeded. If one fails, the card comes back.
-- `hidden` is for `close_after_use`: the card is gone at once, but exists until then.
+- `is_leaving` is for `close_after_use`: the card is gone at once, but exists until then.
 - A card does not time out while something is still to be done with it.
 - A card whose monitor is gone shows on another one, or waits until there is one.
 
@@ -84,7 +87,7 @@ so that rule 3 of the [scope](scope.md#principles) can be tested without a compo
     |
  Selecting   frozen picture, pointer                     (region only)
     |
- worker: turn, crop, thumbnail -> a card, in state Making
+ worker: turn, crop, thumbnail -> a card
 ```
 
 Here the job ends, and the card owns the rest: a worker makes the PNG, and the command
@@ -104,8 +107,9 @@ end in one function that drops the step and replies:
 
 If the command has gone away meanwhile, the capture goes on without a reply.
 
-**No step shows or hides cards itself.** After every change, `core` answers from the
-step whether cards may be seen: not while capturing a monitor, and not while selecting.
+**No step shows or hides cards itself.** After every change, the cards are drawn as they
+should be now, and the step alone says whether they may be seen: not while capturing a
+monitor, and not while selecting.
 So no failure can leave them hidden, and nothing that happens meanwhile, such as a
 timeout, can put them into the picture.
 
@@ -142,9 +146,8 @@ Each line is a pull request. They are reviewed and merged one after the other.
 | Config, file names, messages, zbspwm's answers | #4, #7 | Tests only |
 | Daemon and commands: start, lock, quit, versions | #5 | `znip quit`, and starting two at once |
 | Capturing and saving, with the headless tests | #3, #4, #6, #7, #8 | `znip screen` and `znip window` save a file |
-| Waiting folder and cards, with Close and `znip clear` | #9, #11 | Captures wait in the corner |
-| Copy and Save | #10 | The main feature |
-| After a restart: cards come back, damaged files | #11 | Surviving a crash |
+| Waiting folder and cards, with Save, Close, `znip clear` and restarts | #9, #11 | Captures wait in the corner |
+| Copy | #10 | The main feature |
 | Region | #12 | `znip region` |
 | Scales, rotation, several monitors | #14 | |
 | Picking | #13 | `znip window --pick`, once zbspwm can answer |

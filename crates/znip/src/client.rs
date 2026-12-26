@@ -131,12 +131,24 @@ pub fn report(error: &str) {
     if tcgetpgrp(&stderr).is_ok_and(|group| group == getpgrp()) {
         return;
     }
+    notify(error);
+}
+
+/// Shows a failure in a notification.
+pub fn notify(error: &str) {
     // Notifications can have markup.
     let text = error.replace('&', "&amp;").replace('<', "&lt;");
-    let _ = Command::new("notify-send")
+    let started = Command::new("notify-send")
         .args(["--app-name=znip", "--", "znip", &text])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+    if let Ok(mut child) = started {
+        // For the daemon, where it would stay as a zombie.
+        std::thread::spawn(move || {
+            #[expect(clippy::disallowed_methods, reason = "it has its own thread")]
+            child.wait()
+        });
+    }
 }

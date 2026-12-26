@@ -87,7 +87,8 @@ Only the thumbnail and the compressed file remain.
 ## Overlay
 
 Cards are one `wlr-layer-shell` surface for each monitor that has any, on the
-`overlay` layer. Its input region covers only the cards, so clicks beside them reach
+`overlay` layer. It is as high as the monitor, so that it does not change its size with
+every card. Its input region covers only the cards, so clicks beside them reach
 the window below. It never takes the keyboard. If more cards wait than are visible, the
 oldest one has edges of others behind it.
 
@@ -158,7 +159,8 @@ When a command fails that was not typed into a terminal, it also shows the reaso
 Each one is a PNG and a small JSON file with the app id, time and monitor, in
 `$XDG_RUNTIME_DIR/znip-$WAYLAND_DISPLAY/`. This is memory and not the disk, so it is
 quick and leaves nothing behind after logging out. On start the daemon shows cards for
-those that it finds, and removes unfinished files.
+those that it finds, and removes unfinished files. A picture that it cannot read stays
+until `znip clear`.
 
 Files are written under a temporary name and renamed. They may take up 500 MB, because
 other programs need that folder too, and it is a tenth of the memory at most. Beyond

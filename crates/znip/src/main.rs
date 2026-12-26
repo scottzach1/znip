@@ -1,10 +1,13 @@
 //! znip, screenshots for Wayland that wait in a corner. See docs/architecture.md.
 
 mod capture;
+mod card_view;
 mod cli;
 mod client;
 mod daemon;
 mod desktop;
+mod draw;
+mod jobs;
 mod socket;
 mod store;
 mod wayland;
