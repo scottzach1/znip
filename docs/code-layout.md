@@ -46,7 +46,7 @@ crates/znip/examples/     helpers for that: a window with known colours, a mouse
 // core::message
 enum Request { Capture(Capture), Clear, Quit }
 struct Capture { target: Target, copy: bool, save: bool }
-enum Target { Screen { output: Option<String> }, Window, Pick, Region }
+enum Target { Screen { output: Option<String> }, Window, Pick, Region, Select }
 struct Reply { version: String, result: Result<Done, Failure> }
 enum Failure { Failed(String), Config(String), Cancelled }   // exit codes 1, 2, 3
 
@@ -83,25 +83,26 @@ so that rule 3 of the [scope](scope.md#principles) can be tested without a compo
  Request
     |
  Asking      worker asks zbspwm for the window or monitor
-    |        (only for a window, or for a screen if there are several and no --output)
+    |        (only for a window, select, or a screen if there are several and no --output)
  Capturing   session, buffer and frame; of every monitor for a region
     |
- Selecting   frozen picture, pointer                     (region only)
+ Selecting   frozen picture, windows, pointer            (region, pick, select)
     |
  worker: turn, crop, thumbnail -> a card
 ```
 
 Here the job ends, and the card owns the rest: a worker makes the PNG, and the command
 gets its reply once that is in the waiting folder and, with `--copy` or `--save`, that is
-done too. `--pick` selects before it captures: Asking, Selecting, Capturing.
+done too. `--pick` selects before it captures: Asking, Selecting, Capturing. `select`
+asks, captures and selects, and then captures again if a window was meant.
 
 Only one job runs at a time. Up to five more wait their turn, and any after that are
 refused. While the user selects, all are.
 
 Each step is a variant of `enum Step` with the data that it needs, so that a buffer or
-surface cannot outlive its step. Every step but Selecting has five seconds. Once one
-monitor is frozen, the others have 0.3 seconds. These all
-end in one function that drops the step and replies:
+surface cannot outlive its step. Every step but Selecting has five seconds. `select` asks
+for only 0.3 seconds and then goes on without windows, and once one monitor is frozen the
+others have 0.3 seconds. These all end in one function that drops the step and replies:
 
 - the time is up, for example because the monitor sleeps
 - a session stops, a frame fails, or a surface is closed because its monitor is gone
@@ -152,7 +153,7 @@ Each line is a pull request. They are reviewed and merged one after the other.
 | Capturing and saving, with the headless tests | #3, #4, #6, #7, #8 | `znip screen` and `znip window` save a file |
 | Waiting folder and cards, with Save, Close, `znip clear` and restarts | #9, #11 | Captures wait in the corner |
 | Copy | #10 | The main feature |
-| Region | #12 | `znip region` |
+| Region | #12, #32 | `znip region` and `znip select` |
 | Scales, rotation, several monitors | #14 | |
 | Picking | #13 | `znip window --pick`, once zbspwm can answer |
 | Security review of everything | #15 | Ready for daily use |

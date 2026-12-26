@@ -4,6 +4,8 @@ use crate::geometry::{Point, Rect};
 use crate::selection::around;
 use serde::Deserialize;
 
+/// How far the edges of a drag may be from those of a window that it means.
+const SNAP: i64 = 20;
 const FAILURE: u8 = 7;
 /// An answer about one window or monitor is far shorter.
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -121,6 +123,30 @@ pub fn window_at(windows: &[Placed], at: Point) -> Option<usize> {
         .rposition(|placed| placed.outer().contains(at))
 }
 
+/// The window that somebody means who drags over `selected`: the highest one with all
+/// four edges near those. Only what is on `monitor` counts, where the drag has to end.
+/// One that is hidden below another cannot be meant.
+pub fn snap(windows: &[Placed], selected: Rect, monitor: Rect) -> Option<usize> {
+    let is_meant = |index: usize, placed: &Placed| {
+        let seen = placed.content.intersection(monitor);
+        let mut higher = windows.iter().skip(index + 1);
+        let near = |a: i32, a_length: i32, b: i32, b_length: i32| {
+            // Less for small windows, of which any part would be near.
+            let reach = SNAP.min(i64::from(b_length) / 8);
+            let (start, end) = (i64::from(a), i64::from(a) + i64::from(a_length));
+            let (b, b_end) = (i64::from(b), i64::from(b) + i64::from(b_length));
+            (start - b).abs() <= reach && (end - b_end).abs() <= reach
+        };
+        !seen.is_empty()
+            && near(selected.x, selected.width, seen.x, seen.width)
+            && near(selected.y, selected.height, seen.y, seen.height)
+            && !higher.any(|higher| higher.outer().intersection(seen) == seen)
+    };
+    let mut indexed = windows.iter().enumerate();
+    let meant = indexed.rfind(|&(index, placed)| is_meant(index, placed));
+    meant.map(|(index, _)| index)
+}
+
 /// The parts of a window that no higher one covers. Without all of what is between them,
 /// if there are several.
 pub fn uncovered(windows: &[Placed], index: usize) -> [Rect; 4] {
@@ -192,6 +218,60 @@ mod tests {
         let window = window(answer).unwrap();
         assert_eq!(window.identifier, "8eff3a0301caf82077a3e03fe545e331");
         assert_eq!(window.app_id, "google-chrome");
+    }
+
+    #[test]
+    fn a_drag_around_a_window_snaps_to_it() {
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let placed = |content| Placed {
+            window: Window {
+                identifier: "a".into(),
+                app_id: "a".into(),
+            },
+            content,
+            border: 1,
+        };
+        let windows = [
+            placed(rect(7, 7, 600, 400)),
+            placed(rect(614, 7, 600, 400)),
+            placed(rect(100, 100, 40, 40)),
+            // Half of it is on another monitor.
+            placed(rect(1000, 500, 600, 400)),
+        ];
+        let monitor = rect(0, 0, 1300, 900);
+        let at = |x, y, width, height| snap(&windows, rect(x, y, width, height), monitor);
+        assert_eq!(at(7, 7, 600, 400), Some(0));
+        assert_eq!(at(0, 0, 625, 425), Some(0));
+        assert_eq!(at(25, 25, 565, 365), Some(0));
+        assert_eq!(at(620, 0, 600, 410), Some(1));
+        // One edge is too far.
+        assert_eq!(at(7, 7, 570, 400), None);
+        assert_eq!(at(30, 7, 577, 400), None);
+        assert_eq!(at(7, 7, 1207, 400), None);
+        // Small ones need more care.
+        assert_eq!(at(97, 97, 45, 45), Some(2));
+        assert_eq!(at(90, 90, 60, 60), None);
+        assert_eq!(at(995, 495, 305, 405), Some(3));
+        let far = rect(i32::MIN, i32::MAX, i32::MAX, i32::MAX);
+        assert_eq!(snap(&[placed(far)], far, monitor), None);
+        assert_eq!(snap(&[placed(far)], far, far), Some(0));
+        // Below another, even if only the border of that covers the last of it.
+        let on = |top| {
+            snap(
+                &[placed(rect(7, 7, 600, 400)), top],
+                rect(7, 7, 600, 400),
+                monitor,
+            )
+        };
+        assert_eq!(on(placed(monitor)), None);
+        assert_eq!(on(placed(rect(8, 8, 598, 398))), Some(1));
+        assert_eq!(on(placed(rect(8, 7, 900, 800))), None);
+        assert_eq!(on(placed(rect(9, 7, 900, 800))), Some(0));
     }
 
     #[test]

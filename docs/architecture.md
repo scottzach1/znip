@@ -109,7 +109,18 @@ place still cancels.
 
 `znip window --pick` uses the same surfaces, but transparent ones above the live screen.
 The window below the pointer gets lighter and a border, and is captured by itself after
-the click. The cards are hidden for both, because layer-shell does not say which of two
+the click.
+
+`znip select` freezes like a region, but asks zbspwm for the windows first. The one below
+the pointer stays bright, and a click captures it by itself. A drag selects a region,
+unless all four edges are within 20 pixels of a window's, or an eighth of a small one's.
+Then it means that window, and the line turns blue before the user lets go. The window is
+captured after the click and not from the frozen picture, so all of it is there even if
+another one covers it, but a drag never means one that is hidden. If zbspwm does not
+answer within 0.3 seconds, only dragging works. Moving less than 10 pixels while the
+button is down is still a click.
+
+The cards are hidden for all of them, because layer-shell does not say which of two
 surfaces on one layer is on top. Buttons count when they go up, or the window below would
 get that.
 

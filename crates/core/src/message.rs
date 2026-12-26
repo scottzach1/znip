@@ -32,6 +32,8 @@ pub enum Target {
     Pick,
     /// The part of a monitor that the user selects.
     Region,
+    /// The window that the user clicks, or the part of a monitor that they drag over.
+    Select,
 }
 
 /// Has the version so that a command can tell when the daemon is an older one. Unknown
@@ -86,7 +88,7 @@ mod tests {
     #[test]
     fn messages_survive_the_way() {
         let output = Some("HDMI-A-1\n".to_string());
-        for target in [Target::Screen { output }, Target::Window, Target::Region] {
+        for target in [Target::Screen { output }, Target::Window, Target::Select] {
             let (copy, save) = (true, false);
             let request = Request::Capture(Capture { target, copy, save });
             let line = encode(&request).unwrap();

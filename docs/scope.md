@@ -24,12 +24,13 @@ slurp and swappy for a normal work week, without missing anything but the editor
 znip screen [--output NAME]    the focused monitor, or the one named
 znip window [--pick]           the focused window, or the one clicked
 znip region                    a part of the screen, selected on a frozen picture
+znip select                    the window you click, or the part you drag over
 znip clear                     close every card, unsaved ones too
 znip quit                      end the background process, for example after an update
 znip daemon                    the background process, which captures start
 ```
 
-`screen`, `window` and `region` also take `--copy` and `--save`, to do that at once.
+`screen`, `window`, `region` and `select` also take `--copy` and `--save`, to do that at once.
 
 Exit codes: 0 done, 1 failed, 2 wrong usage or config, 3 cancelled by the user.
 
@@ -88,13 +89,16 @@ close_after_use = true    # after Copy or Save
 
 ## Known limits
 
-- `--pick` asks for the windows once. If they move, open or close meanwhile, cancel and
+- `--pick` and `select` ask for the windows once. If they move, open or close meanwhile, cancel and
   pick again.
 - A window has no transparency, so rounded corners and see-through parts are on black.
   wlroots 0.20 draws every captured window on an opaque background.
 - On a monitor with a scale, wlroots 0.20 captures a window at scale 1, so with fewer
-  pixels than on screen. Regions and monitors have all of theirs.
+  pixels than on screen. Regions and monitors have all of theirs. With `select`, that is
+  the difference between a region and a drag that turns blue.
 - A region or monitor shows what is on screen, without the pointer.
+- A window that is clicked with `select` is captured then, so it can look different from
+  the frozen screen.
 - With a scale such as 1.25, cards are drawn at the next whole one and the compositor
   makes them smaller, so they are slightly soft. The same goes for cards from before a monitor with
   a larger scale was plugged in. Captures are not affected.

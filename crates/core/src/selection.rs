@@ -5,10 +5,14 @@ use crate::geometry::{Point, Rect, Size};
 
 /// Anything smaller was a click and not a drag.
 const MIN: i32 = 4;
+/// The same where a click means a window, so that an unsteady hand does not miss it.
+const MIN_ON_WINDOWS: i32 = 10;
 
 #[derive(Clone, Debug)]
 pub struct Selection {
     size: Size,
+    /// How long one side has to be for a drag.
+    least: i32,
     start: Option<Point>,
     rect: Option<Rect>,
 }
@@ -17,8 +21,17 @@ impl Selection {
     pub fn new(size: Size) -> Self {
         Self {
             size,
+            least: MIN,
             start: None,
             rect: None,
+        }
+    }
+
+    /// Where a click means a window.
+    pub fn on_windows(size: Size) -> Self {
+        Self {
+            least: MIN_ON_WINDOWS,
+            ..Self::new(size)
         }
     }
 
@@ -36,8 +49,8 @@ impl Selection {
 
     /// What was selected, or nothing if it was only a click. Then another drag can follow.
     pub fn release(&mut self) -> Option<Rect> {
-        self.start = None;
-        let rect = self.rect.take();
+        let rect = self.dragged();
+        (self.start, self.rect) = (None, None);
         rect.filter(|rect| rect.width >= MIN && rect.height >= MIN)
     }
 
@@ -49,18 +62,10 @@ impl Selection {
         }
     }
 
-    /// What is around the selection: above, below, left and right of it.
-    pub fn around(&self) -> [Rect; 4] {
-        around(self.size.rect(), self.rect.unwrap_or_default())
-    }
-
-    /// The lines around the selection, which cover none of it.
-    pub fn lines(&self) -> [Rect; 4] {
-        let Some(rect) = self.rect else {
-            return [Rect::default(); 4];
-        };
-        let whole = self.size.rect();
-        frame(rect).map(|line| line.intersection(whole))
+    /// What is being dragged over, unless it is still a click.
+    pub fn dragged(&self) -> Option<Rect> {
+        self.rect
+            .filter(|rect| rect.width >= self.least || rect.height >= self.least)
     }
 }
 
@@ -104,25 +109,31 @@ pub fn around(whole: Rect, part: Rect) -> [Rect; 4] {
 
 /// The lines along the edges of a rectangle, which cover some of it.
 pub fn edges(rect: Rect, thickness: i32) -> [Rect; 4] {
+    if rect.is_empty() {
+        return Default::default();
+    }
     let (width, height) = (thickness.min(rect.width), thickness.min(rect.height));
     [
         Rect { height, ..rect },
         Rect {
-            y: rect.y + rect.height - height,
+            y: rect.y.saturating_add(rect.height - height),
             height,
             ..rect
         },
         Rect { width, ..rect },
         Rect {
-            x: rect.x + rect.width - width,
+            x: rect.x.saturating_add(rect.width - width),
             width,
             ..rect
         },
     ]
 }
 
-/// The lines just outside of a rectangle.
-fn frame(rect: Rect) -> [Rect; 4] {
+/// The lines just outside of a rectangle, which cover none of it. None if it is empty.
+pub fn frame(rect: Rect) -> [Rect; 4] {
+    if rect.is_empty() {
+        return Default::default();
+    }
     let flat = |y| Rect {
         x: rect.x - 1,
         y,
@@ -213,7 +224,12 @@ mod tests {
         selection.press(point(5, 5));
         assert_eq!(selection.release(), None);
         selection.press(point(5, 5));
+        assert_eq!(selection.dragged(), None);
+        selection.drag(point(7, 7));
+        assert_eq!(selection.dragged(), None);
+        // Too thin to keep, but not a click either.
         selection.drag(point(7, 19));
+        assert_eq!(selection.dragged(), Some(rect(5, 5, 3, 15)));
         assert_eq!(selection.release(), None);
         selection.press(point(5, 5));
         selection.drag(point(8, 8));
@@ -221,13 +237,27 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_window_may_be_unsteady() {
+        let mut selection = Selection::on_windows(SIZE);
+        selection.press(point(5, 5));
+        selection.drag(point(13, 0));
+        assert_eq!(selection.dragged(), None);
+        assert_eq!(selection.release(), None);
+        selection.press(point(5, 5));
+        selection.drag(point(14, 8));
+        assert_eq!(selection.dragged(), Some(rect(5, 5, 10, 4)));
+        assert_eq!(selection.release(), Some(rect(5, 5, 10, 4)));
+    }
+
+    #[test]
     fn every_pixel_is_either_selected_or_dark() {
         let mut selection = Selection::new(SIZE);
         let check = |selection: &Selection, selected: Rect| {
+            let shown = selection.rect.unwrap_or_default();
             for (x, y) in (0..30).flat_map(|x| (0..20).map(move |y| (x, y))) {
                 let is_in = |rect: &&Rect| rect.contains(point(x, y));
-                let dark = selection.around().iter().filter(is_in).count();
-                let line = selection.lines().iter().filter(is_in).count();
+                let dark = around(SIZE.rect(), shown).iter().filter(is_in).count();
+                let line = frame(shown).iter().filter(is_in).count();
                 let is_selected = selected.contains(point(x, y));
                 assert_eq!(dark, usize::from(!is_selected), "{x} {y}");
                 assert!(!is_selected || line == 0, "{x} {y}");

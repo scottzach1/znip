@@ -33,18 +33,24 @@ const ESCAPE: u32 = 1;
 /// How dark it is around the selection, of `u32::MAX`.
 const SHADE: u32 = u32::MAX / 5 * 2;
 
+/// The colour of what is about windows. Red, green, blue and opacity.
+const ACCENT: [u32; 4] = [u32::MAX / 4, u32::MAX / 2, u32::MAX, u32::MAX];
 /// How thick the line around a window is.
 const EDGE: i32 = 3;
 
 /// Dropping it ends the selection.
 pub struct SelectView {
+    /// Shows the screen as it is, to pick a window.
+    is_live: bool,
     screens: Vec<Screen>,
     keyboard: Option<WlKeyboard>,
     /// For the first four patches: what is around a region, or on a window.
     shade: WlBuffer,
-    /// For the others.
+    /// For the others, around a region.
     line: WlBuffer,
-    /// Only to pick one.
+    /// The same around a window.
+    accent: WlBuffer,
+    /// Those that a click can mean.
     windows: Option<Windows>,
 }
 
@@ -56,9 +62,32 @@ struct Windows {
     pressed: Option<usize>,
 }
 
+impl Windows {
+    fn new(placed: Vec<Placed>) -> Self {
+        Self {
+            placed,
+            hovered: None,
+            pressed: None,
+        }
+    }
+
+    /// The window that a drag on a monitor means.
+    fn snap(&self, screen: &Screen, rect: Rect) -> Option<usize> {
+        let (size, _) = screen.selection.as_ref()?;
+        let everywhere = |rect: Rect| {
+            let Point { x, y } = screen.everywhere(Point {
+                x: rect.x,
+                y: rect.y,
+            });
+            Rect { x, y, ..rect }
+        };
+        bspwm::snap(&self.placed, everywhere(rect), everywhere(size.rect()))
+    }
+}
+
 struct Screen {
     info: OutputInfo,
-    /// What was on it. Only gone when the view is about to end.
+    /// What was on it. Not there if the view is live, or about to end.
     pixels: Option<Pixels>,
     /// That, or something transparent.
     picture: WlBuffer,
@@ -75,6 +104,7 @@ struct Patch {
     subsurface: WlSubsurface,
     viewport: WpViewport,
     place: Rect,
+    pixel: Option<WlBuffer>,
 }
 
 /// What the user wants.
@@ -87,9 +117,15 @@ pub enum Choice {
 }
 
 impl SelectView {
-    /// To select a part of one of the monitors that were captured.
-    pub fn region(wayland: &Wayland, frozen: Vec<(Monitor, Pixels)>) -> Result<Self, String> {
-        let mut view = Self::new(wayland, [0, 0, 0, SHADE], [u32::MAX; 4])?;
+    /// To select a part of one of the monitors that were captured, or one of the windows,
+    /// which go from the bottom to the top.
+    pub fn frozen(
+        wayland: &Wayland,
+        frozen: Vec<(Monitor, Pixels)>,
+        windows: Option<Vec<Placed>>,
+    ) -> Result<Self, String> {
+        let mut view = Self::new(wayland, [0, 0, 0, SHADE])?;
+        view.windows = windows.map(Windows::new);
         for (monitor, mut pixels) in frozen {
             let picture = pixels.buffer(&wayland.queue);
             let screen = Screen::new(wayland, monitor, picture, Some(pixels))?;
@@ -104,15 +140,11 @@ impl SelectView {
         if placed.is_empty() {
             return Err("there is no window to pick".into());
         }
-        let [red, green, blue] = [u32::MAX / 4, u32::MAX / 2, u32::MAX];
         // The colours have to be multiplied with how opaque they are.
-        let light = [red / 4, green / 4, blue / 4, u32::MAX / 4];
-        let mut view = Self::new(wayland, light, [red, green, blue, u32::MAX])?;
-        view.windows = Some(Windows {
-            placed,
-            hovered: None,
-            pressed: None,
-        });
+        let light = ACCENT.map(|part| part / 4);
+        let mut view = Self::new(wayland, light)?;
+        view.is_live = true;
+        view.windows = Some(Windows::new(placed));
         for monitor in wayland.outputs() {
             let nothing = pixel(wayland, [0; 4])?;
             let screen = Screen::new(wayland, monitor, nothing, None)?;
@@ -125,11 +157,13 @@ impl SelectView {
         Ok(view)
     }
 
-    fn new(wayland: &Wayland, shade: [u32; 4], line: [u32; 4]) -> Result<Self, String> {
+    fn new(wayland: &Wayland, shade: [u32; 4]) -> Result<Self, String> {
         Ok(Self {
+            is_live: false,
             screens: Vec::new(),
             shade: pixel(wayland, shade)?,
-            line: pixel(wayland, line)?,
+            line: pixel(wayland, [u32::MAX; 4])?,
+            accent: pixel(wayland, ACCENT)?,
             keyboard: wayland.keyboard(Keys),
             windows: None,
         })
@@ -156,10 +190,15 @@ impl SelectView {
         };
         let is_known = screen.selection.as_ref().is_some_and(|(s, _)| *s == size);
         if !is_known && size.width > 0 && size.height > 0 {
-            screen.selection = Some((size, Selection::new(size)));
+            let windows = self.windows.as_ref();
+            let selection = if windows.is_some_and(|windows| !windows.placed.is_empty()) {
+                Selection::on_windows(size)
+            } else {
+                Selection::new(size)
+            };
+            screen.selection = Some((size, selection));
             screen.show(size);
-            screen.select(&self.shade, &self.line);
-            self.highlight();
+            self.update();
         }
         true
     }
@@ -178,57 +217,116 @@ impl SelectView {
     pub fn on_pointer(&mut self, event: &PointerEvent) -> Option<Choice> {
         let is_here = |screen: &&mut Screen| *screen.layer.wl_surface() == event.surface;
         let screen = self.screens.iter_mut().find(is_here)?;
-        let (size, selection) = screen.selection.as_mut()?;
         let at = Point {
             x: event.position.0.floor() as i32,
             y: event.position.1.floor() as i32,
         };
+        let place = screen.everywhere(at);
+        let (size, selection) = screen.selection.as_mut()?;
+        let size = *size;
         // When it goes up, or the window below would get that.
         if matches!(event.kind, PointerEventKind::Release { button, .. } if button == BTN_RIGHT) {
             return Some(Choice::Cancel);
         }
+        let is_left = |button| button == BTN_LEFT;
+        let is_press =
+            matches!(event.kind, PointerEventKind::Press { button, .. } if is_left(button));
+        let is_release =
+            matches!(event.kind, PointerEventKind::Release { button, .. } if is_left(button));
+        let mut has_changed = false;
         if let Some(windows) = &mut self.windows {
-            let before = windows.hovered;
-            match event.kind {
-                PointerEventKind::Leave { .. } => windows.hovered = None,
-                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    let (x, y) = screen.info.logical_position.unwrap_or_default();
-                    let at = Point {
-                        x: x.saturating_add(at.x),
-                        y: y.saturating_add(at.y),
-                    };
-                    windows.hovered = bspwm::window_at(&windows.placed, at);
-                }
-                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
-                    windows.pressed = windows.hovered;
-                }
-                PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
-                    let pressed = windows.pressed.take()?;
-                    if windows.hovered == Some(pressed) {
-                        let window = windows.placed.get(pressed)?.window.clone();
-                        return Some(Choice::Window(window, Box::new(screen.info.clone())));
-                    }
-                }
-                _ => {}
+            let hovered = match event.kind {
+                PointerEventKind::Leave { .. } => None,
+                _ => bspwm::window_at(&windows.placed, place),
+            };
+            has_changed = hovered != windows.hovered;
+            windows.hovered = hovered;
+            if is_press {
+                windows.pressed = hovered;
             }
-            if windows.hovered != before {
-                self.highlight();
+        }
+        if self.is_live {
+            let windows = self.windows.as_mut()?;
+            if is_release
+                && let Some(pressed) = windows.pressed.take()
+                && windows.hovered == Some(pressed)
+            {
+                let window = windows.placed.get(pressed)?.window.clone();
+                return Some(Choice::Window(window, Box::new(screen.info.clone())));
+            }
+            if has_changed {
+                self.update();
             }
             return None;
         }
         match event.kind {
-            PointerEventKind::Press { button, .. } if button == BTN_LEFT => selection.press(at),
-            PointerEventKind::Motion { .. } => selection.drag(at),
-            PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
-                if let Some(rect) = selection.release() {
-                    let info = Box::new(screen.info.clone());
-                    return Some(Choice::Region(info, screen.pixels.take()?, rect, *size));
+            _ if is_press => selection.press(at),
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => selection.drag(at),
+            PointerEventKind::Leave { .. } => {}
+            _ if is_release => {
+                let dragged = selection.dragged();
+                let rect = selection.release();
+                let meant = self.windows.as_mut().and_then(|windows| {
+                    let pressed = windows.pressed.take();
+                    let meant = match dragged {
+                        Some(rect) => windows.snap(screen, rect),
+                        None => pressed,
+                    };
+                    Some(windows.placed.get(meant?)?.window.clone())
+                });
+                let info = Box::new(screen.info.clone());
+                if let Some(window) = meant {
+                    return Some(Choice::Window(window, info));
+                }
+                if let Some(rect) = rect {
+                    return Some(Choice::Region(info, screen.pixels.take()?, rect, size));
                 }
             }
             _ => return None,
         }
-        screen.select(&self.shade, &self.line);
+        self.update();
         None
+    }
+
+    /// Shows what would be captured now.
+    fn update(&mut self) {
+        if self.is_live {
+            return self.highlight();
+        }
+        let mut dragged = None;
+        for screen in &self.screens {
+            let rect = screen.selection.as_ref().and_then(|(_, s)| s.dragged());
+            if let Some(rect) = rect {
+                dragged = Some((screen.layer.wl_surface().clone(), rect));
+                let windows = self.windows.as_ref();
+                if let Some(meant) = windows.and_then(|windows| windows.snap(screen, rect)) {
+                    return self.cut_out_window(Some(meant));
+                }
+            }
+        }
+        let Some((surface, rect)) = dragged else {
+            let windows = self.windows.as_ref();
+            return self.cut_out_window(windows.and_then(|w| w.pressed.or(w.hovered)));
+        };
+        for screen in &mut self.screens {
+            let is_here = *screen.layer.wl_surface() == surface;
+            let rect = if is_here { rect } else { Rect::default() };
+            screen.cut_out(rect, selection::frame(rect), &self.shade, &self.line);
+        }
+    }
+
+    /// Leaves a window bright on every monitor that it is on, and the rest dark.
+    fn cut_out_window(&mut self, window: Option<usize>) {
+        let placed = self.windows.as_ref().and_then(|w| w.placed.get(window?));
+        let window = placed.map_or(Rect::default(), |placed| placed.content);
+        for screen in &mut self.screens {
+            screen.cut_out(
+                screen.here(window),
+                screen.edges(window),
+                &self.shade,
+                &self.accent,
+            );
+        }
     }
 
     /// Shows which window would be picked, on every monitor that it is on.
@@ -245,20 +343,12 @@ impl SelectView {
             bspwm::uncovered(placed, hovered)
         });
         for screen in &mut self.screens {
-            let Some((size, _)) = &screen.selection else {
+            if screen.selection.is_none() {
                 continue;
-            };
-            let (x, y) = screen.info.logical_position.unwrap_or_default();
-            let here = |rect: Rect| {
-                let rect = Rect {
-                    x: rect.x.saturating_sub(x),
-                    y: rect.y.saturating_sub(y),
-                    ..rect
-                };
-                rect.intersection(size.rect())
-            };
-            let edges = selection::edges(here(window), EDGE);
-            screen.put(light.map(here), edges, &self.shade, &self.line);
+            }
+            let edges = screen.edges(window);
+            let light = light.map(|rect| screen.here(rect));
+            screen.put(light, edges, &self.shade, &self.accent);
         }
     }
 }
@@ -276,6 +366,7 @@ impl Drop for SelectView {
         self.deafen();
         self.shade.destroy();
         self.line.destroy();
+        self.accent.destroy();
     }
 }
 
@@ -315,6 +406,7 @@ impl Screen {
                 viewport: viewports.get_viewport(&surface, queue, Silent),
                 surface,
                 place: Rect::default(),
+                pixel: None,
             }
         };
         let patches = (0..8).map(patch).collect();
@@ -344,12 +436,38 @@ impl Screen {
             .set_destination(side(size.width), side(size.height));
     }
 
-    /// Shows the region.
-    fn select(&mut self, shade: &WlBuffer, line: &WlBuffer) {
-        if self.pixels.is_some()
-            && let Some((_, selection)) = &self.selection
-        {
-            self.put(selection.around(), selection.lines(), shade, line);
+    /// The lines of a window that are on this monitor. None where it goes on to another.
+    fn edges(&self, window: Rect) -> [Rect; 4] {
+        selection::edges(window, EDGE).map(|line| self.here(line))
+    }
+
+    /// The part of a place on all monitors that is on this one, from its own corner.
+    fn here(&self, rect: Rect) -> Rect {
+        let (x, y) = self.info.logical_position.unwrap_or_default();
+        let rect = Rect {
+            x: rect.x.saturating_sub(x),
+            y: rect.y.saturating_sub(y),
+            ..rect
+        };
+        let size = self.selection.as_ref().map(|(size, _)| size.rect());
+        rect.intersection(size.unwrap_or_default())
+    }
+
+    /// The other way round.
+    fn everywhere(&self, at: Point) -> Point {
+        let (x, y) = self.info.logical_position.unwrap_or_default();
+        Point {
+            x: x.saturating_add(at.x),
+            y: y.saturating_add(at.y),
+        }
+    }
+
+    /// Leaves a part bright, with lines around it.
+    fn cut_out(&mut self, rect: Rect, lines: [Rect; 4], shade: &WlBuffer, line: &WlBuffer) {
+        if let Some((size, _)) = &self.selection {
+            let whole = size.rect();
+            let lines = lines.map(|line| line.intersection(whole));
+            self.put(selection::around(whole, rect), lines, shade, line);
         }
     }
 
@@ -375,10 +493,11 @@ impl Drop for Screen {
 
 impl Patch {
     fn put(&mut self, place: Rect, pixel: &WlBuffer) {
-        if place == self.place {
+        if place == self.place && (place.is_empty() || self.pixel.as_ref() == Some(pixel)) {
             return;
         }
         self.place = place;
+        self.pixel = Some(pixel.clone());
         if place.is_empty() {
             self.surface.attach(None, 0, 0);
         } else {

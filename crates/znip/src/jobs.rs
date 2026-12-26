@@ -13,7 +13,7 @@ use smithay_client_toolkit::output::OutputInfo;
 use smithay_client_toolkit::shell::wlr_layer::LayerSurface;
 use std::time::Duration;
 use wayland_client::protocol::wl_output::WlOutput;
-use znip_core::bspwm::Window;
+use znip_core::bspwm::{Placed, Window};
 use znip_core::cards::{self, Action};
 use znip_core::geometry::{Rect, Size};
 use znip_core::message::{self, Failure, Target};
@@ -26,6 +26,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// How long a region waits for another monitor once it has one. One that sleeps sends
 /// nothing, and what is on the others gets older meanwhile.
 const OTHERS: Duration = Duration::from_millis(300);
+/// How long a selection waits for the windows, as the screen is only frozen after that.
+const WINDOWS: Duration = Duration::from_millis(300);
 const TOO_LONG: &str = "the capture takes too long. Is the monitor on?";
 /// How many pictures may be compressed at once, as each takes up to 500 MB.
 const MAX_WRITING: usize = 3;
@@ -36,6 +38,8 @@ pub struct Job {
     /// What to do once it waits.
     wanted: Vec<Action>,
     about: Waiting,
+    /// The windows that can be clicked on the frozen monitors, if any can.
+    windows: Option<Vec<Placed>>,
     /// A new one for every step, so that nothing late counts for the next.
     id: u64,
     step: Step,
@@ -106,7 +110,8 @@ impl App {
             Ok(config) => self.configure(config),
             Err(error) => return Err((client, Failure::Config(error))),
         }
-        let is_region = capture.target == Target::Region;
+        let is_select = capture.target == Target::Select;
+        let is_region = is_select || capture.target == Target::Region;
         let first = self.first(capture).and_then(|first| {
             self.folder.check_room()?;
             Ok(first)
@@ -130,24 +135,28 @@ impl App {
                 taken: String::new(),
                 output: String::new(),
             },
+            windows: is_select.then(Vec::new),
             id: 0,
             step: Step::Asking,
         });
-        if is_region {
+        if is_region && !is_select {
             self.freeze();
             return Ok(());
         }
-        if let Some(output) = output {
+        if let Some(output) = output.filter(|_| !is_select) {
             self.capture_output(&output);
             return Ok(());
         }
         let id = self.enter(Step::Asking);
+        if is_select {
+            self.limit_to(WINDOWS);
+        }
         let desktop = self.desktop.clone();
         let target = capture.target.clone();
         let is_alone = self.wayland.outputs().count() < 2;
         work::start(&self.workers, id, move || {
             match target {
-                Target::Pick => Output::Windows(desktop.windows()),
+                Target::Pick | Target::Select => Output::Windows(desktop.windows()),
                 Target::Window => {
                     // The monitor is only for the card.
                     let monitor = (!is_alone).then(|| desktop.focused_monitor().ok());
@@ -163,7 +172,7 @@ impl App {
     fn first(&self, capture: &message::Capture) -> Result<Option<Monitor>, String> {
         let mut outputs = self.wayland.outputs();
         match &capture.target {
-            Target::Region => {
+            Target::Region | Target::Select => {
                 let first = outputs.next().ok_or("there is no monitor")?;
                 Ok(Some(first))
             }
@@ -220,6 +229,10 @@ impl App {
             app.limit = None;
             match &app.job {
                 Some(job) if job.id == id => match job.step {
+                    Step::Asking if job.windows.is_some() => {
+                        eprintln!("znip: no windows to click: zbspwm takes too long to answer");
+                        app.freeze();
+                    }
                     Step::Asking => app.fail("zbspwm takes too long to answer"),
                     Step::Capturing(..) => app.fail(TOO_LONG),
                     // Another monitor may be there to select from.
@@ -267,6 +280,19 @@ impl App {
     pub fn on_step(&mut self, id: u64, result: Option<Output>) {
         if self.job.as_ref().is_none_or(|job| job.id != id) {
             return;
+        }
+        if let Some(job) = &mut self.job
+            && let (Step::Asking, Some(windows)) = (&job.step, &mut job.windows)
+        {
+            // Without them it is still good for dragging.
+            match result {
+                Some(Output::Windows(Ok(placed))) => *windows = placed,
+                Some(Output::Windows(Err(error))) => {
+                    eprintln!("znip: no windows to click: {error}")
+                }
+                _ => eprintln!("znip: a worker crashed"),
+            }
+            return self.freeze();
         }
         let result = match result {
             Some(Output::Window(window, monitor)) => {
@@ -390,6 +416,7 @@ impl App {
     fn select(&mut self, error: &str) {
         let Some(Job {
             step: Step::Freezing(monitors),
+            windows,
             ..
         }) = &mut self.job
         else {
@@ -399,10 +426,11 @@ impl App {
             .into_iter()
             .filter_map(|freeze| Some((freeze.monitor, freeze.pixels?)))
             .collect();
+        let windows = windows.take();
         if frozen.is_empty() {
             return self.fail(error);
         }
-        match SelectView::region(&self.wayland, frozen) {
+        match SelectView::frozen(&self.wayland, frozen, windows) {
             Ok(view) => drop(self.enter(Step::Selecting(view))),
             Err(error) => self.fail(&error),
         }

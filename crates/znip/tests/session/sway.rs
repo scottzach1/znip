@@ -321,11 +321,16 @@ impl Sway {
         found
     }
 
-    /// Answers one question in place of zbspwm, and returns what it was.
-    pub fn stand_in(&self, answer: Vec<u8>) -> std::thread::JoinHandle<String> {
+    /// Takes questions in place of zbspwm, but never answers. Dropping it ends that.
+    pub fn stand_in_silently(&self) -> UnixListener {
         let path = self.dir.join(format!("zbspwm-{DISPLAY}.sock"));
         let _ = fs::remove_file(&path);
-        let listener = UnixListener::bind(path).unwrap();
+        UnixListener::bind(path).unwrap()
+    }
+
+    /// Answers one question in place of zbspwm, and returns what it was.
+    pub fn stand_in(&self, answer: Vec<u8>) -> std::thread::JoinHandle<String> {
+        let listener = self.stand_in_silently();
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut question = [0; 1024];

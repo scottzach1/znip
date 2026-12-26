@@ -29,9 +29,10 @@ Start it from your `sxhkdrc`, which zbspwm reads from `~/.config/sxhkd/` unless 
 chose another with `--sxhkdrc`. For example:
 
 ```sh
-# Select a part of the screen
+# Click a window, or drag over a part of the screen. Going nearly around a window
+# snaps to it
 super + shift + s
-	znip region
+	znip select
 
 # The focused window, or with ctrl the one you click
 super + {_,ctrl + }Print

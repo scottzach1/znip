@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 const RED: [u8; 3] = [255, 0, 0];
 
 /// zbspwm's answer about the windows of Sway, from the bottom to the top.
-fn placements(sway: &Sway) -> Vec<u8> {
+pub fn placements(sway: &Sway) -> Vec<u8> {
     let entries: Vec<Value> = sway
         .windows_on_screen()
         .iter()
@@ -24,7 +24,7 @@ fn placements(sway: &Sway) -> Vec<u8> {
     json!(entries).to_string().into_bytes()
 }
 
-fn open() -> Sway {
+pub fn open() -> Sway {
     let mut sway = Sway::start();
     sway.open("below");
     sway.open("above");
