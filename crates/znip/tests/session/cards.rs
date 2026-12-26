@@ -2,7 +2,7 @@
 //! colours: blue in the corner with the cards.
 
 use crate::capture::{decode, read};
-use crate::sway::{FIRST as MONITOR, Sway, wait_for};
+use crate::sway::{FIRST as MONITOR, SECOND as OTHER, Sway, wait_for};
 use std::time::{Duration, Instant};
 
 const BLUE: [u8; 3] = [0, 0, 255];
@@ -377,4 +377,48 @@ fn quitting_while_copying_loses_nothing() {
         }
     }
     panic!("none was too late");
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_card_fits_the_scale_of_its_monitor() {
+    let mut sway = open();
+    // A window in the middle of an empty screen of 500 by 350.
+    sway.plug_in("resolution 1000x700 scale 2 position 641 0");
+    sway.open("middle");
+    sway.tell("floating enable, resize set 250 174, move position 125 88");
+    sway.wait_for_size(250, 174);
+    // The card is 240 by 168, and the window half as large as that.
+    let shows = |sway: &Sway, monitor: &str, left: usize, top: usize, scale: usize| {
+        let look = sway.look_at(monitor);
+        let at = |x: usize, y: usize| look.at((left + x) * scale, (top + y) * scale);
+        at(64, 60) == RED
+            && at(176, 60) == [0, 255, 0]
+            && at(64, 108) == BLUE
+            && at(176, 108) == [255; 3]
+            && [(55, 84), (185, 84), (120, 36), (120, 132)]
+                .iter()
+                .all(|&(x, y)| at(x, y).iter().all(|&colour| colour < 60))
+    };
+    let on_other = |sway: &Sway| shows(sway, OTHER, 16, 350 - 16 - 168, 2);
+    let on_first = |sway: &Sway| shows(sway, MONITOR, 16, 360 - 16 - 168, 1);
+    sway.znip(&format!("screen --output {OTHER}")).succeeds();
+    wait_for("card", || on_other(&sway));
+    assert!(!on_first(&sway));
+    // It moves to the other monitor and back.
+    sway.tell(&format!("output {OTHER} disable"));
+    wait_for("card on the first monitor", || on_first(&sway));
+    sway.tell(&format!("output {OTHER} enable"));
+    wait_for("card back", || on_other(&sway));
+    // So does one from before a crash.
+    sway.kill_daemon();
+    sway.znip(&format!("screen --output {MONITOR}")).succeeds();
+    wait_for("card from before", || on_other(&sway));
+    // Its button for closing, among both monitors.
+    let (x, y) = (641 + 16 + 20, 350 - 16 - 168 + 20);
+    sway.mouse(&[&format!("over {x} {y} 1141 360")]);
+    std::thread::sleep(Duration::from_millis(450));
+    sway.mouse(&["press", "release"]);
+    wait_for("end of the card", || !on_other(&sway));
+    assert_eq!(sway.kept().len(), 2);
 }

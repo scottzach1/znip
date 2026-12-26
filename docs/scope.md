@@ -95,6 +95,9 @@ close_after_use = true    # after Copy or Save
 - On a monitor with a scale, wlroots 0.20 captures a window at scale 1, so with fewer
   pixels than on screen. Regions and monitors have all of theirs.
 - A region or monitor shows what is on screen, without the pointer.
+- With a scale such as 1.25, cards are drawn at the next whole one and the compositor
+  makes them smaller, so they are slightly soft. The same goes for cards from before a monitor with
+  a larger scale was plugged in. Captures are not affected.
 - `znip window` captures only the window itself. Menus that are open may be missing.
 - Without a window manager that znip can ask, `window` fails and `screen` needs
   `--output`, unless there is only one monitor.

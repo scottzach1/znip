@@ -41,6 +41,7 @@ pub enum Effect {
 #[derive(Clone, Debug)]
 struct Card {
     id: CardId,
+    picture: Size,
     height: i32,
     /// The monitor of the capture.
     output: String,
@@ -81,6 +82,8 @@ pub struct Scene {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
     pub id: CardId,
+    /// The size of the whole capture.
+    pub picture: Size,
     pub rect: Rect,
 }
 
@@ -98,6 +101,7 @@ impl Cards {
     pub fn add(&mut self, id: CardId, size: Size, output: String, wanted: Vec<Action>) {
         self.cards.push(Card {
             id,
+            picture: size,
             height: height(size),
             output,
             is_written: false,
@@ -115,6 +119,7 @@ impl Cards {
     pub fn restore(&mut self, id: CardId, size: Size, output: String, now: u64) {
         let card = Card {
             id,
+            picture: size,
             height: height(size),
             output,
             is_written: true,
@@ -302,7 +307,11 @@ impl Cards {
                 width: WIDTH,
                 height: card.height,
             };
-            scene.cards.push(Place { id: card.id, rect });
+            scene.cards.push(Place {
+                id: card.id,
+                picture: card.picture,
+                rect,
+            });
             distance = end + GAP;
             cards.next();
         }

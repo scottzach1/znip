@@ -36,8 +36,6 @@ pub struct Job {
     /// What to do once it waits.
     wanted: Vec<Action>,
     about: Waiting,
-    /// The scale of the monitor that shows the card.
-    scale: u32,
     /// A new one for every step, so that nothing late counts for the next.
     id: u64,
     step: Step,
@@ -132,7 +130,6 @@ impl App {
                 taken: String::new(),
                 output: String::new(),
             },
-            scale: 1,
             id: 0,
             step: Step::Asking,
         });
@@ -331,7 +328,6 @@ impl App {
     fn show_on(&mut self, info: &OutputInfo) {
         if let Some(job) = &mut self.job {
             job.about.output = info.name.clone().unwrap_or_default();
-            job.scale = info.scale_factor.clamp(1, 4).unsigned_abs();
         }
     }
 
@@ -470,7 +466,7 @@ impl App {
             return;
         };
         job.about.taken = ZonedDateTime::now().to_string();
-        let scale = job.scale;
+        let scale = self.wayland.largest_scale();
         work::start(&self.workers, id, move || {
             Output::Read(pixels.read().map(|mut picture| {
                 if let Some((part, surface)) = part {

@@ -1,7 +1,7 @@
 //! Selecting a part of the screen with a mouse.
 
 use crate::capture::{Saved, read};
-use crate::sway::{FIRST, Started, Sway, wait_for};
+use crate::sway::{FIRST, SECOND, Started, Sway, wait_for};
 use std::time::{Duration, Instant};
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -199,4 +199,36 @@ fn a_monitor_can_come_and_go() {
     command.done().fails(1, "the monitor is gone");
     sway.tell(&format!("output {FIRST} enable"));
     wait_for("monitor", || sway.znip("screen").is_ok());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn another_monitor_gives_exactly_the_right_pixels() {
+    let mut sway = open();
+    sway.plug_in("resolution 1000x700 position 641 0");
+    sway.open("other");
+    // The place of 100 to 299 and 40 to 119 on it.
+    for (scale, transform, (width, height), pixels) in [
+        ("1", "normal", (1000, 700), (100, 40, 200, 80)),
+        ("1.25", "normal", (800, 560), (125, 50, 250, 100)),
+        ("2", "normal", (500, 350), (200, 80, 400, 160)),
+        ("1.25", "90", (560, 800), (125, 50, 250, 100)),
+    ] {
+        sway.tell(&format!(
+            "output {SECOND} scale {scale} transform {transform}"
+        ));
+        sway.wait_for_size(width, height);
+        let screen = format!("screen --save --output {SECOND}");
+        let whole = read(&sway.znip(&screen).succeeds());
+        let command = select(&sway, "--save");
+        let (width, height) = (641 + width, height.max(360));
+        let place = |x: i32, y: i32| format!("over {} {y} {width} {height}", 641 + x);
+        sway.mouse(&[&place(99, 39), &place(100, 40), "press"]);
+        sway.mouse(&[&place(200, 100), &place(299, 119), "release"]);
+        let part = read(&command.done().succeeds());
+        let (x, y, width, height) = pixels;
+        let name = format!("{scale} {transform}");
+        assert_eq!((part.width, part.height), (width, height), "{name}");
+        assert!(is_part(&whole, &part, x, y), "{name}");
+    }
 }

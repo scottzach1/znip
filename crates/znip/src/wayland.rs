@@ -116,6 +116,12 @@ impl Wayland {
         outputs.filter_map(|output| self.outputs.info(&output).map(|info| (output, info)))
     }
 
+    /// For the small pictures of cards, which can move to any monitor.
+    pub fn largest_scale(&self) -> u32 {
+        let scales = self.outputs().map(|(_, info)| info.scale_factor);
+        scales.max().unwrap_or(1).clamp(1, 4).unsigned_abs()
+    }
+
     /// The keyboard of the first seat, if it has one.
     pub fn keyboard(&self, keys: Keys) -> Option<WlKeyboard> {
         let seat = self.seats.seats().next()?;

@@ -2,7 +2,7 @@
 //! floats above its middle.
 
 use crate::capture::read;
-use crate::sway::{FIRST, Started, Sway, wait_for};
+use crate::sway::{FIRST, SECOND, Started, Sway, wait_for};
 use serde_json::{Value, json};
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -123,4 +123,25 @@ fn picking_can_fail_or_be_cancelled() {
     sway.znip("window --pick").fails(1, "too old");
     zbspwm.join().unwrap();
     assert!(sway.kept().is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_window_on_another_monitor_can_be_picked() {
+    let mut sway = open();
+    sway.plug_in("resolution 1000x700 scale 2 position 641 0");
+    sway.open("other");
+    let command = pick(&sway, "--save");
+    wait_for("highlight", || {
+        sway.mouse(&["over 700 20 1141 360", "over 701 20 1141 360"]);
+        sway.look_at(SECOND).at(80, 80) != RED
+    });
+    // Only there.
+    assert_eq!(sway.look().at(20, 20), RED);
+    sway.mouse(&["press", "release"]);
+    let output = command.done().succeeds();
+    assert!(output.contains("/other_20"), "{output}");
+    // wlroots captures windows without the scale.
+    let saved = read(&output);
+    assert_eq!((saved.width, saved.height), (500, 350));
 }

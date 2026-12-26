@@ -1,6 +1,7 @@
 //! A mouse for the tests. Reads `move X Y`, `press`, `release` and `right`, for a click,
 //! from its input, and prints a line when the compositor has done it. Sees only the first
-//! monitor. It has a keyboard too, but only for `escape`.
+//! monitor, except with `over X Y WIDTH HEIGHT`, a place on all of them together, which
+//! have that size. It has a keyboard too, but only for `escape`.
 
 use std::error::Error;
 use std::fs::File;
@@ -41,6 +42,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let output: WlOutput = globals.bind(&queue, 1..=1, ())?;
     let pointers: ZwlrVirtualPointerManagerV1 = globals.bind(&queue, 2..=2, ())?;
     let pointer = pointers.create_virtual_pointer_with_output(None, Some(&output), &queue, ());
+    let everywhere = pointers.create_virtual_pointer(None, &queue, ());
     let keyboards: ZwpVirtualKeyboardManagerV1 = globals.bind(&queue, 1..=1, ())?;
     let seat: WlSeat = globals.bind(&queue, 1..=1, ())?;
     let keyboard = keyboards.create_virtual_keyboard(&seat, &queue, ());
@@ -59,6 +61,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         match words[..] {
             ["move", x, y] => {
                 pointer.motion_absolute(time, x.parse()?, y.parse()?, SIZE.0, SIZE.1);
+            }
+            ["over", x, y, width, height] => {
+                let (width, height) = (width.parse()?, height.parse()?);
+                everywhere.motion_absolute(time, x.parse()?, y.parse()?, width, height);
+                everywhere.frame();
             }
             ["press"] => pointer.button(time, LEFT, ButtonState::Pressed),
             ["release"] => pointer.button(time, LEFT, ButtonState::Released),

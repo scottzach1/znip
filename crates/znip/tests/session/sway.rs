@@ -16,6 +16,7 @@ const DISPLAY: &str = "wayland-1";
 
 /// What the tests call the first monitor.
 pub const FIRST: &str = "HEADLESS-1";
+pub const SECOND: &str = "HEADLESS-2";
 
 const CONFIG: &str = "\
 default_border none
@@ -166,6 +167,17 @@ impl Sway {
         }
     }
 
+    /// Adds a monitor with these settings to the right of the first one.
+    pub fn plug_in(&self, settings: &str) {
+        self.tell("create_output");
+        self.tell(&format!("output {SECOND} {settings}"));
+        self.tell(&format!("focus output {SECOND}"));
+        wait_for("second monitor", || {
+            self.znip(&format!("screen --output {SECOND}")).is_ok()
+        });
+        self.znip("clear").succeeds();
+    }
+
     /// Runs `wl-copy` or `wl-paste` and returns what it prints.
     pub fn clipboard(&self, line: &[&str]) -> Vec<u8> {
         let output = Command::new("timeout")
@@ -196,8 +208,12 @@ impl Sway {
 
     /// What is on the first monitor, seen by another program.
     pub fn look(&self) -> Picture {
+        self.look_at(FIRST)
+    }
+
+    pub fn look_at(&self, monitor: &str) -> Picture {
         let output = Command::new("grim")
-            .args(["-t", "ppm", "-o", FIRST, "-"])
+            .args(["-t", "ppm", "-o", monitor, "-"])
             .env("XDG_RUNTIME_DIR", &self.dir)
             .env("WAYLAND_DISPLAY", DISPLAY)
             .output()

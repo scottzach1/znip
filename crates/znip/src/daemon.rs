@@ -431,8 +431,7 @@ impl App {
         }
         self.finding.clone_from(&ids);
         let folder = self.folder.clone();
-        let scales = self.wayland.outputs().map(|(_, info)| info.scale_factor);
-        let scale = scales.max().unwrap_or(1).clamp(1, 4).unsigned_abs();
+        let scale = self.wayland.largest_scale();
         self.begin(Task::Find, move || {
             let (mut found, mut damaged) = (Vec::new(), Vec::new());
             for id in ids {

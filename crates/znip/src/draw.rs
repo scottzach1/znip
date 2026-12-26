@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect,
-    Stroke, Transform,
+    Color, FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap,
+    PixmapPaint, Rect, Stroke, Transform,
 };
-use znip_core::cards::{Action, CardId, Place, Scene};
+use znip_core::cards::{Action, CardId, Place, Scene, thumbnail};
 use znip_core::geometry::{self, Size};
 use znip_core::picture::Picture;
 
@@ -66,7 +66,8 @@ fn card(target: &mut Pixmap, place: geometry::Rect, zoom: Transform) -> Option<(
     Some(())
 }
 
-/// Puts the picture in the middle of its card, pixel by pixel.
+/// Puts the picture in the middle of its card. Pixel by pixel, unless it was made for a
+/// monitor with another scale.
 fn draw_picture(
     target: &mut Pixmap,
     picture: &Picture,
@@ -74,6 +75,14 @@ fn draw_picture(
     scale: u32,
     mask: &Mask,
 ) -> Option<()> {
+    let size = thumbnail(place.picture, scale);
+    let smaller;
+    let picture = if picture.size.width > size.width {
+        smaller = picture.shrink(size);
+        &smaller
+    } else {
+        picture
+    };
     let mut pixels = Pixmap::new(picture.size.width, picture.size.height)?;
     let rgba = pixels.data_mut().as_chunks_mut::<4>().0;
     for (to, from) in rgba.iter_mut().zip(picture.rgb.as_chunks::<3>().0) {
@@ -83,13 +92,19 @@ fn draw_picture(
     let scale = i32::try_from(scale).ok()?;
     let middle = |start: i32, length: i32, picture: u32| {
         let picture = i32::try_from(picture).ok()?;
-        Some(start * scale + (length * scale - picture) / 2)
+        Some((start * scale + (length * scale - picture) / 2) as f32)
     };
-    let x = middle(place.rect.x, place.rect.width, pixels.width())?;
-    let y = middle(place.rect.y, place.rect.height, pixels.height())?;
-    let paint = PixmapPaint::default();
-    let place = Transform::identity();
-    target.draw_pixmap(x, y, pixels.as_ref(), &paint, place, Some(mask));
+    let x = middle(place.rect.x, place.rect.width, size.width)?;
+    let y = middle(place.rect.y, place.rect.height, size.height)?;
+    let paint = PixmapPaint {
+        // Has no effect on whole pixels.
+        quality: FilterQuality::Bilinear,
+        ..Default::default()
+    };
+    let (width, height) = (pixels.width() as f32, pixels.height() as f32);
+    let zoom = Transform::from_scale(size.width as f32 / width, size.height as f32 / height);
+    let zoom = zoom.post_translate(x, y);
+    target.draw_pixmap(0, 0, pixels.as_ref(), &paint, zoom, Some(mask));
     Some(())
 }
 
@@ -191,4 +206,50 @@ fn paint(grey: u8, alpha: u8) -> Paint<'static> {
     paint.set_color(Color::from_rgba8(grey, grey, grey, alpha));
     paint.anti_alias = true;
     paint
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use znip_core::cards::Cards;
+
+    /// A picture made for one scale and shown at another has the size and place of one
+    /// that was made for that.
+    #[test]
+    fn a_picture_fits_at_any_scale() {
+        let area = Size {
+            width: 272,
+            height: 300,
+        };
+        for (width, height) in [(1000, 700), (5120, 1440), (300, 200), (30, 20), (90, 4000)] {
+            let whole = Size { width, height };
+            for (made, shown) in [(1, 1), (2, 1), (1, 2), (4, 1), (3, 2), (1, 4)] {
+                let mut cards = Cards::default();
+                cards.add(1, whole, "A".into(), Vec::new());
+                let scene = cards.scene("A", &["A".into()], 300);
+                let size = thumbnail(whole, made);
+                let red = [255, 0, 0].repeat((size.width * size.height) as usize);
+                let pictures = HashMap::from([(1, Picture { size, rgb: red })]);
+                let drawn = super::cards(&scene, &pictures, None, area, shown).unwrap();
+                let is_red = |x: u32, y: u32| {
+                    let color = drawn.pixel(x, y).unwrap();
+                    color.red() > 200 && color.green() < 90
+                };
+                let rect = scene.cards[0].rect;
+                let (x, y) = (rect.x + rect.width / 2, rect.y + rect.height / 2);
+                let (x, y) = (x.unsigned_abs() * shown, y.unsigned_abs() * shown);
+                let across = (0..drawn.width()).filter(|&x| is_red(x, y));
+                let across: Vec<_> = across.collect();
+                let down = (0..drawn.height()).filter(|&y| is_red(x, y)).count();
+                let wanted = thumbnail(whole, shown);
+                let name = format!("{width}x{height} made for {made} at {shown}");
+                // The edges can be cut by the round corners or half covered.
+                let is_near = |a: u32, b: usize| a.abs_diff(b as u32) <= 2;
+                assert!(is_near(wanted.width, across.len()), "{name}: {across:?}");
+                assert!(is_near(wanted.height, down), "{name}: {down}");
+                let middle = (across[0] + across[across.len() - 1]) / 2;
+                assert!(is_near(x, middle as usize), "{name}: {middle}");
+            }
+        }
+    }
 }
