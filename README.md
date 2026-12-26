@@ -5,9 +5,57 @@ save them, like CleanShot on macOS. You start it from a hotkey.
 
 ## Status
 
-Nothing works yet. The plan is in [docs/scope.md](docs/scope.md),
-[docs/architecture.md](docs/architecture.md),
-[docs/code-layout.md](docs/code-layout.md) and [docs/security.md](docs/security.md).
+Ready to try, but not yet used for real work. It has been tested on one monitor
+without scaling. Several monitors, fractional scales and a security review come next.
+It is made for [river](https://codeberg.org/river/river) with
+[zbspwm](https://github.com/scottzach1/zbspwm).
+
+## Installing it
+
+You need Rust, river 0.5.2 or later, a current zbspwm, and `notify-send` with a
+notification daemon to see errors from a hotkey.
+
+```sh
+cargo build --release --locked
+install -Dt ~/.local/bin target/release/znip
+```
+
+After an update, run `znip quit`, so that the next capture starts the new version.
+Waiting cards come back, but a copied picture is gone unless a clipboard manager has it.
+
+## Using it
+
+Start it from your `sxhkdrc`, which zbspwm reads from `~/.config/sxhkd/` unless you
+chose another with `--sxhkdrc`. For example:
+
+```sh
+# Select a part of the screen
+super + shift + s
+	znip region
+
+# The focused window, or with ctrl the one you click
+super + {_,ctrl + }Print
+	znip window {_,--pick}
+
+# The whole monitor
+Print
+	znip screen
+```
+
+Then run `bspc wm -r`, which makes zbspwm read it again.
+
+Each capture waits as a card in the bottom left corner. Point at it to copy, save or
+close it. A capture that you neither copied nor saved comes back after a restart of
+znip, but not after a logout. `znip clear` closes every card and discards the unsaved
+ones. Escape or the right mouse button cancels a selection.
+
+`--copy` and `--save` do that at once, without a click. Without a config, files go to
+`~/Pictures/Screenshots`. [docs/scope.md](docs/scope.md) has every command and setting.
+
+## How it works
+
+See [docs/architecture.md](docs/architecture.md), [docs/code-layout.md](docs/code-layout.md)
+and [docs/security.md](docs/security.md).
 
 ## Licence
 
