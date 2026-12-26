@@ -4,6 +4,7 @@ mod capture;
 mod card_view;
 mod cli;
 mod client;
+mod clipboard;
 mod daemon;
 mod desktop;
 mod draw;

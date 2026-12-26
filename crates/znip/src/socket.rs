@@ -141,17 +141,46 @@ pub fn listen(
     let source = Generic::new(listener, Interest::READ, Mode::Level);
     // One copy for each client that is not done.
     let clients = Rc::new(());
+    let own = Rc::new(Cell::new(None));
+    let listening = own.clone();
     let token = handle.insert_source(source, move |_, listener, app: &mut App| {
         // One at a time, so that others get their turn even if there is no end of them.
-        if let Ok((stream, _)) = listener.accept()
-            && Rc::strong_count(&clients) <= MAX_CLIENTS
-            && let Err(error) = receive(stream, clients.clone(), app.handle())
-        {
-            eprintln!("znip: cannot serve a command: {error}");
+        match listener.accept() {
+            Ok((stream, _)) if Rc::strong_count(&clients) <= MAX_CLIENTS => {
+                if let Err(error) = receive(stream, clients.clone(), app.handle()) {
+                    eprintln!("znip: cannot serve a command: {error}");
+                }
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            // The command still waits, so without a pause this would never stop.
+            Err(error) => {
+                eprintln!("znip: cannot accept a command: {error}");
+                if let Some(token) = listening.get() {
+                    return Ok(pause(token, app.handle()));
+                }
+            }
         }
         Ok(PostAction::Continue)
     });
-    token.map_err(|error| error.to_string())
+    let token = token.map_err(|error| error.to_string())?;
+    own.set(Some(token));
+    Ok(token)
+}
+
+/// Stops to listen for a second, if it can go on after that.
+fn pause(token: RegistrationToken, handle: &LoopHandle<'static, App>) -> PostAction {
+    let timer = Timer::from_duration(Duration::from_secs(1));
+    let timer = handle.insert_source(timer, move |_, (), app| {
+        // Fails only if the daemon does not listen any more.
+        let _ = app.handle().enable(&token);
+        TimeoutAction::Drop
+    });
+    if timer.is_ok() {
+        PostAction::Disable
+    } else {
+        PostAction::Continue
+    }
 }
 
 /// Reads a request, and passes it on once it is complete.

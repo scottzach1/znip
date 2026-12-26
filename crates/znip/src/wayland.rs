@@ -1,6 +1,7 @@
 //! The connection to the compositor: what it offers, its monitors, and the windows.
 
 use crate::capture::Captured;
+use crate::clipboard::Clipboard;
 use crate::daemon::App;
 use crate::socket::Session;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
@@ -18,12 +19,15 @@ use smithay_client_toolkit::shell::wlr_layer::{
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
 use wayland_client::globals::{BindError, GlobalList, registry_queue_init};
 use wayland_client::protocol::wl_output::{Transform, WlOutput};
 use wayland_client::protocol::wl_pointer::WlPointer;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, EventQueue, QueueHandle};
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_device_v1::ExtDataControlDeviceV1;
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1;
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 use wayland_protocols::ext::image_capture_source::v1::client::ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1;
 use wayland_protocols::ext::image_capture_source::v1::client::ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1;
@@ -44,7 +48,11 @@ pub struct Wayland {
     pub layers: LayerShell,
     /// Without it the pointer keeps the look that it had before.
     cursors: Option<CursorShapeManager>,
-    seats: SeatState,
+    pub seats: SeatState,
+    pub clipboard: Option<ExtDataControlManagerV1>,
+    pub clipboard_device: Option<ExtDataControlDeviceV1>,
+    /// Each program that pastes has a copy.
+    pub pastes: Arc<()>,
     pointer: Option<Pointer>,
     registry: RegistryState,
     outputs: OutputState,
@@ -79,6 +87,9 @@ impl Wayland {
             layers: LayerShell::bind(globals, &queue)?,
             cursors: CursorShapeManager::bind(globals, &queue).ok(),
             seats: SeatState::new(globals, &queue),
+            clipboard: globals.bind(&queue, 1..=1, Clipboard).ok(),
+            clipboard_device: None,
+            pastes: Arc::new(()),
             pointer: None,
             registry: RegistryState::new(globals),
             outputs: OutputState::new(globals, &queue),

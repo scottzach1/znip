@@ -1,8 +1,8 @@
 //! Captures compared with what is known to be on the screen.
 
 use crate::sway::{FIRST, Sway, wait_for};
-use std::fs::{self, File};
-use std::io::BufReader;
+use std::fs;
+use std::io::Cursor;
 use std::os::unix::fs::PermissionsExt;
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -18,10 +18,14 @@ pub struct Saved {
 
 /// Reads the file that a command says it has saved.
 pub fn read(output: &str) -> Saved {
-    let file = File::open(output.trim_end()).unwrap();
-    let mode = file.metadata().unwrap().permissions().mode();
+    let path = output.trim_end();
+    let mode = fs::metadata(path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
-    let mut reader = png::Decoder::new(BufReader::new(file)).read_info().unwrap();
+    decode(&fs::read(path).unwrap())
+}
+
+pub fn decode(file: &[u8]) -> Saved {
+    let mut reader = png::Decoder::new(Cursor::new(file)).read_info().unwrap();
     let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut rgb).unwrap();
     assert_eq!(info.color_type, png::ColorType::Rgb);

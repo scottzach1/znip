@@ -1,7 +1,7 @@
 //! Cards on a real screen, which is 641 by 360 pixels. The window behind them has four
 //! colours: blue in the corner with the cards.
 
-use crate::capture::read;
+use crate::capture::{decode, read};
 use crate::sway::{FIRST as MONITOR, Sway, wait_for};
 use std::time::{Duration, Instant};
 
@@ -117,6 +117,51 @@ fn save_keeps_the_picture_and_ends_the_card() {
     assert_eq!(sway.kept().len(), 4);
     rest(&mut sway);
     assert!(has_first(&sway));
+}
+
+fn copy(sway: &mut Sway) {
+    click(sway, LEFT + 120 - 28, TOP + 67);
+}
+
+const PASTE: &[&str] = &["wl-paste", "--type", "image/png"];
+
+#[test]
+#[ignore = "needs sway"]
+fn a_copied_capture_can_be_pasted_after_its_card_is_gone() {
+    let mut sway = open();
+    sway.znip("screen").succeeds();
+    wait_for("card", || has_first(&sway));
+    copy(&mut sway);
+    wait_for("no card", || sway.kept().is_empty());
+    for _ in 0..3 {
+        decode(&sway.clipboard(PASTE)).has_window(0, 0, 641, 360);
+    }
+    assert_eq!(
+        sway.clipboard(&["wl-paste", "--list-types"]),
+        b"image/png\n"
+    );
+    // Another program copies, and then znip again, without a card.
+    sway.clipboard(&["wl-copy", "text"]);
+    assert_eq!(sway.clipboard(&["wl-paste", "-n"]), b"text");
+    for _ in 0..3 {
+        sway.znip("screen --copy").succeeds();
+        assert!(sway.kept().is_empty());
+        decode(&sway.clipboard(PASTE)).has_window(0, 0, 641, 360);
+    }
+    assert!(sway.saved().is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_capture_can_be_copied_and_saved_at_once() {
+    let sway = open();
+    let text = "[after_capture]\ncopy = true\nsave = true\n[cards]\nclose_after_use = false";
+    sway.write_config(text);
+    let output = sway.znip("screen").succeeds();
+    read(&output).has_window(0, 0, 641, 360);
+    let saved = std::fs::read(output.trim_end()).unwrap();
+    assert_eq!(sway.clipboard(PASTE), saved);
+    wait_for("card", || has_first(&sway));
 }
 
 #[test]
@@ -258,4 +303,78 @@ fn cards_survive_their_monitor() {
     sway.tell(&format!("output {MONITOR} enable"));
     wait_for("both cards", || has_first(&sway));
     assert_eq!(sway.kept().len(), 4);
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_greedy_program_does_not_stop_others() {
+    let mut sway = open();
+    sway.znip("screen --copy").succeeds();
+    sway.start_greedy(3000);
+    // Every place for a program that pastes is taken for five seconds, and there are no
+    // more of them.
+    wait_for("full places", || sway.threads() > 16);
+    std::thread::sleep(Duration::from_millis(300));
+    let threads = sway.threads();
+    assert!(threads < 30, "{threads} threads");
+    wait_for("paste", || {
+        let file = sway.clipboard(PASTE);
+        !file.is_empty() && {
+            decode(&file).has_window(0, 0, 641, 360);
+            true
+        }
+    });
+    assert_eq!(sway.daemons(), 1);
+    // A new daemon would have lost what was copied, so it was the same all the time.
+    sway.znip("clear").succeeds();
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_daemon_without_files_pauses_and_goes_on() {
+    let sway = open();
+    sway.znip("screen").succeeds();
+    // Fewer than it has open, so it cannot take any command.
+    sway.limit_files(3);
+    let command = sway.start_znip("clear");
+    std::thread::sleep(Duration::from_millis(1500));
+    let failures = sway.log().matches("cannot accept a command").count();
+    assert!((1..=3).contains(&failures), "{failures} failures");
+    sway.limit_files(1024);
+    command.done().succeeds();
+    assert!(sway.kept().is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn quitting_while_copying_loses_nothing() {
+    let sway = open();
+    // Until one was too late to copy, which about one in eight is.
+    let mut is_late = false;
+    for round in (0..24).cycle().take(240) {
+        sway.znip("clear").succeeds();
+        let command = sway.start_znip("screen --copy --save");
+        std::thread::sleep(Duration::from_millis(round * 5));
+        sway.znip("quit").succeeds();
+        let output = command.done();
+        let errors = output.errors();
+        // The daemon is gone, so these stay as they are.
+        let kept = sway.kept().len();
+        if output.is_ok() {
+            assert_eq!(kept, 0);
+            read(&output.succeeds());
+        } else if errors.contains("cannot copy") {
+            is_late = true;
+            assert_eq!(kept, 2, "{errors}");
+            let (_, path) = errors.trim().split_once("saved as ").unwrap();
+            assert!(std::path::Path::new(path).exists(), "{errors}");
+        } else {
+            assert!(errors.contains("ended"), "{errors}");
+            assert_eq!(kept, 0);
+        }
+        if is_late {
+            return;
+        }
+    }
+    panic!("none was too late");
 }

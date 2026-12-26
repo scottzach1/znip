@@ -2,6 +2,7 @@
 
 use crate::card_view::CardView;
 use crate::client;
+use crate::clipboard;
 use crate::desktop::Desktop;
 use crate::jobs::{Job, Read};
 use crate::socket::{self, Client, Session};
@@ -13,6 +14,7 @@ use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, LoopHandle, RegistrationToken};
 use calloop_wayland_source::WaylandSource;
 use jiff::ZonedDateTime;
+use rustix::process::{Resource, getrlimit, setrlimit};
 use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::IsTerminal;
@@ -96,6 +98,26 @@ pub struct Found {
     about: Waiting,
 }
 
+/// More than were ever open at once with millions of pastes.
+const MANY_FILES: u64 = 8192;
+
+/// Every program that pastes sends a file, and the Wayland library takes in all that wait
+/// before the first one is handled. With the usual 1024 a program that pastes without end
+/// would cost the daemon its connection.
+///
+/// Programs that the daemon starts inherit this. That is only `notify-send`. Another that
+/// uses `select`, or closes every file it could have, needs the usual limit again.
+fn allow_many_files() {
+    let mut limit = getrlimit(Resource::Nofile);
+    limit.current = limit.maximum;
+    if let Err(error) = setrlimit(Resource::Nofile, limit) {
+        eprintln!("znip: cannot open more files: {error}");
+    }
+    if limit.maximum.is_some_and(|maximum| maximum < MANY_FILES) {
+        eprintln!("znip: the system allows few open files, so many pastes at once can end this");
+    }
+}
+
 /// Runs until `znip quit` or the end of the compositor. Returns at once if there is
 /// another daemon.
 pub fn run(session: &Session) -> Result<(), String> {
@@ -111,6 +133,7 @@ pub fn run(session: &Session) -> Result<(), String> {
         .write(true)
         .open(session.log())
         .and_then(|log| log.set_len(0));
+    allow_many_files();
     let (connection, events, wayland) = wayland::connect(session)?;
     let mut event_loop: EventLoop<App> = EventLoop::try_new().map_err(|e| e.to_string())?;
     let handle = event_loop.handle();
@@ -338,9 +361,17 @@ impl App {
         for effect in effects {
             match effect {
                 Effect::Copy(card) => {
-                    let error = Err("znip cannot copy yet".into());
+                    let picture = File::open(self.folder.picture(card))
+                        .map_err(|error| format!("cannot copy the capture: {error}"));
+                    let copied = if self.is_ending {
+                        // It would be gone with the daemon, so better keep the capture.
+                        Err("cannot copy, as the background process ends".into())
+                    } else {
+                        picture.and_then(|file| clipboard::copy(&mut self.wayland, file))
+                    };
                     let now = self.now();
-                    let effects = self.cards.finish(card, Action::Copy, error, now);
+                    let copied = copied.map(|()| None);
+                    let effects = self.cards.finish(card, Action::Copy, copied, now);
                     self.carry_out(effects);
                 }
                 Effect::Save(card) => self.save(card),

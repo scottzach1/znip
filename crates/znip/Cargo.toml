@@ -10,7 +10,7 @@ calloop = "0.14"
 calloop-wayland-source = "0.4"
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
 png = "0.18"
-rustix = { version = "1", features = ["fs", "process", "termios"] }
+rustix = { version = "1", features = ["event", "fs", "process", "termios"] }
 serde_json.workspace = true
 # Without xkbcommon, which would only tell where Escape is.
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }

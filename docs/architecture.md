@@ -145,6 +145,8 @@ its own. Requests and replies are one line of JSON.
   the lock, so that it never removes the socket of the next one. `znip quit` returns
   after that, so that the next command can start a new daemon at once. It does not start
   one itself, and succeeds if there is none.
+- **Trouble:** if it cannot accept a command, for example because too many files are open,
+  it tries again after a second.
 - **Update:** replies have the version of the daemon. If it is not the same, the command
   works but says to run `znip quit`.
 
@@ -174,13 +176,15 @@ copy fails. The waiting one stays until the copy is complete.
 
 `ext-data-control-v1` lets znip copy without having the focus. It offers `image/png`.
 The capture stays in memory until something else is copied, even if its card is gone.
-After a restart of the daemon the clipboard is empty, unless a clipboard manager such
-as cliphist has it.
+After a restart of the daemon the clipboard is empty, unless a clipboard manager such as
+cliphist has it.
 
 A worker writes to each program that pastes, and gives up if one stops reading for five
-seconds. Copying happens once the PNG is ready, a moment after the click, so nobody has
-to wait for it, and what was copied before stays if it fails. Each copy makes a new source, because the protocol does not let one
-be used twice. smithay-client-toolkit does not cover this protocol, so znip uses it directly.
+seconds or takes over a minute. At most 16 are served at once, and others get nothing
+meanwhile, because nobody can tell who asks. Copying happens once the PNG is ready, a moment after the click, so nobody has
+to wait for it, and what was copied before stays if it fails. Each copy makes a new
+source, because the protocol does not let one be used twice. smithay-client-toolkit does
+not cover this protocol, so znip uses it directly.
 
 ## Dependencies
 

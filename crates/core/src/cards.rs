@@ -55,6 +55,8 @@ struct Card {
     is_leaving: bool,
     saved: Option<String>,
     owes_reply: bool,
+    /// What has failed meanwhile, for that answer.
+    failed: Vec<String>,
     /// Since when nothing is left to do, in milliseconds.
     idle_since: Option<u64>,
 }
@@ -103,6 +105,7 @@ impl Cards {
             wanted,
             running: Vec::new(),
             saved: None,
+            failed: Vec::new(),
             owes_reply: true,
             idle_since: None,
         });
@@ -119,6 +122,7 @@ impl Cards {
             running: Vec::new(),
             is_leaving: false,
             saved: None,
+            failed: Vec::new(),
             owes_reply: false,
             idle_since: Some(now),
         };
@@ -179,11 +183,12 @@ impl Cards {
             Ok(saved) => card.saved = saved.or(card.saved.take()),
             Err(error) => {
                 card.is_leaving = false;
-                effects.push(if std::mem::take(&mut card.owes_reply) {
-                    Effect::Reply(id, Err(Failure::Failed(error)))
+                if card.owes_reply {
+                    // The command hears about everything at once.
+                    card.failed.push(error);
                 } else {
-                    Effect::Report(error)
-                });
+                    effects.push(Effect::Report(error));
+                }
             }
         }
         effects.extend(self.settle(id, now));
@@ -255,7 +260,14 @@ impl Cards {
         let mut effects = Vec::new();
         if std::mem::take(&mut card.owes_reply) {
             let saved = card.saved.clone();
-            effects.push(Effect::Reply(id, Ok(Done { saved })));
+            let result = if card.failed.is_empty() {
+                Ok(Done { saved })
+            } else {
+                let mut errors = std::mem::take(&mut card.failed);
+                errors.extend(saved.map(|path| format!("saved as {path}")));
+                Err(Failure::Failed(errors.join(", ")))
+            };
+            effects.push(Effect::Reply(id, result));
         }
         if card.is_leaving {
             self.cards.retain(|card| card.id != id);
@@ -466,6 +478,30 @@ mod tests {
         let effects = cards.finish(1, Action::Copy, Ok(None), 0);
         assert_eq!(effects, [done(Some("a"))]);
         assert_eq!(ids(&cards), [1]);
+    }
+
+    #[test]
+    fn a_command_hears_what_failed_and_what_was_saved() {
+        let mut cards = Cards::default();
+        let size = Size {
+            width: 9,
+            height: 9,
+        };
+        cards.add(1, size, "A".into(), vec![Action::Copy, Action::Save]);
+        cards.written(1, Ok(()), 0);
+        assert!(
+            cards
+                .finish(1, Action::Copy, Err("no".into()), 0)
+                .is_empty()
+        );
+        let saved = Ok(Some("/a.png".into()));
+        let error = Failure::Failed("no, saved as /a.png".into());
+        assert_eq!(
+            cards.finish(1, Action::Save, saved, 0),
+            [Effect::Reply(1, Err(error))]
+        );
+        // The capture is still there to copy.
+        assert_eq!(cards.act(1, Action::Copy, 0), [Effect::Copy(1)]);
     }
 
     #[test]

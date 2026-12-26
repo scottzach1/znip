@@ -36,7 +36,8 @@ crates/znip/src/
   work.rs                 worker threads, and their way back to the event loop
 
 crates/znip/tests/session/  runs znip in a headless Sway, with a stand-in for zbspwm
-crates/znip/examples/     helpers for that: a window with known colours, and a mouse
+crates/znip/examples/     helpers for that: a window with known colours, a mouse, and a
+                          program that pastes without end
 ```
 
 ## Types that hold it together
@@ -117,7 +118,8 @@ timeout, can put them into the picture.
 
 The event loop owns everything from Wayland. Workers get owned data, such as a
 `Picture` or a file descriptor, and send back a `Finished` value through a calloop
-channel. There are no locks and no shared state. Each piece of work has its own thread,
+channel. There are no locks, and all they share is the open file of a
+copied capture, which nobody changes, and how many programs paste. Each piece of work has its own thread,
 because there are never more than a few. Each has a guard that sends
 `Finished::Died` when it is dropped without a result, so that a panic is a failure like
 any other.

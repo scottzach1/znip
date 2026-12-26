@@ -162,6 +162,34 @@ impl Sway {
         }
     }
 
+    /// Runs `wl-copy` or `wl-paste` and returns what it prints.
+    pub fn clipboard(&self, line: &[&str]) -> Vec<u8> {
+        let output = Command::new("timeout")
+            .arg("9")
+            .args(line)
+            .env("XDG_RUNTIME_DIR", &self.dir)
+            .env("WAYLAND_DISPLAY", DISPLAY)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+        output.unwrap().stdout
+    }
+
+    /// Asks for what was copied so many times, without ever reading it.
+    pub fn start_greedy(&mut self, count: usize) {
+        let mut helper = self.helper("greedy");
+        let helper = helper.arg(count.to_string()).stdin(Stdio::piped());
+        let mut greedy = helper.stdout(Stdio::piped()).spawn().unwrap();
+        let mut done = [0; 5];
+        greedy
+            .stdout
+            .as_mut()
+            .unwrap()
+            .read_exact(&mut done)
+            .unwrap();
+        self.windows.push(greedy);
+    }
+
     /// What is on the first monitor, seen by another program.
     pub fn look(&self) -> Picture {
         let output = Command::new("grim")
@@ -282,7 +310,9 @@ impl Sway {
 
     pub fn start_znip(&self, line: &str) -> Started {
         let path = std::env::var("PATH").unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_znip"))
+        // As many files as in most sessions, whatever the limit is for the tests.
+        let child = Command::new("prlimit")
+            .args(["--nofile=1024:", env!("CARGO_BIN_EXE_znip")])
             .args(line.split_whitespace())
             .env("PATH", format!("{}:{path}", self.dir.join("bin").display()))
             .env("HOME", &self.dir)
@@ -310,6 +340,28 @@ impl Sway {
     /// How many daemons belong to this Sway.
     pub fn daemons(&self) -> usize {
         self.daemon_ids().len()
+    }
+
+    /// How many threads the daemon has.
+    pub fn threads(&self) -> usize {
+        let ids = self.daemon_ids();
+        let tasks = ids
+            .iter()
+            .map(|id| fs::read_dir(format!("/proc/{id}/task")));
+        tasks.map(|tasks| tasks.unwrap().count()).sum()
+    }
+
+    /// How many files the daemon may open, until it is changed again.
+    pub fn limit_files(&self, count: usize) {
+        for id in self.daemon_ids() {
+            let arguments = [&format!("--nofile={count}:"), "--pid", &id];
+            let status = Command::new("prlimit").args(arguments).status();
+            assert!(status.unwrap().success());
+        }
+    }
+
+    pub fn log(&self) -> String {
+        fs::read_to_string(self.dir.join("znip-wayland-1.log")).unwrap()
     }
 
     pub fn kill_daemon(&self) {
@@ -365,6 +417,10 @@ impl Started {
 }
 
 impl Finished {
+    pub fn errors(&self) -> String {
+        String::from_utf8_lossy(&self.0.stderr).into()
+    }
+
     pub fn is_ok(&self) -> bool {
         self.0.status.success()
     }
