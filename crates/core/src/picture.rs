@@ -140,6 +140,46 @@ impl Picture {
         };
         Ok(Self { size, rgb })
     }
+
+    /// Scales down to `size`, where each pixel is the average of those it stands for.
+    /// Sides that are not smaller stay as they are.
+    pub fn shrink(&self, size: Size) -> Self {
+        let sides = |from: u32, to: u32| (from as usize, to.clamp(1, from.max(1)) as usize);
+        let (from_width, width) = sides(self.size.width, size.width);
+        let (from_height, height) = sides(self.size.height, size.height);
+        let mut rgb = Vec::with_capacity(width * height * 3);
+        let mut sums = vec![[0_u32; 3]; width];
+        for y in 0..height {
+            sums.fill([0; 3]);
+            let rows = y * from_height / height..(y + 1) * from_height / height;
+            let count = rows.len();
+            for row in self
+                .rgb
+                .chunks_exact(from_width * 3)
+                .take(rows.end)
+                .skip(rows.start)
+            {
+                for (x, sum) in sums.iter_mut().enumerate() {
+                    let columns = x * from_width / width..(x + 1) * from_width / width;
+                    for pixel in row[columns.start * 3..columns.end * 3].as_chunks::<3>().0 {
+                        for (sum, &colour) in sum.iter_mut().zip(pixel) {
+                            *sum += u32::from(colour);
+                        }
+                    }
+                }
+            }
+            for (x, sum) in sums.iter().enumerate() {
+                let columns = (x + 1) * from_width / width - x * from_width / width;
+                let count = (count * columns) as u32;
+                rgb.extend(sum.map(|sum| (sum / count.max(1)) as u8));
+            }
+        }
+        let size = Size {
+            width: width as u32,
+            height: height as u32,
+        };
+        Self { size, rgb }
+    }
 }
 
 #[cfg(test)]
@@ -232,5 +272,27 @@ mod tests {
             assert_eq!(reds, [1, 2, 3, 4, 5, 6], "{code}");
         }
         assert_eq!(Transform::from_code(8), None);
+    }
+
+    #[test]
+    fn shrinking_averages() {
+        let grey = |levels: &[u8]| levels.iter().flat_map(|&l| [l; 3]).collect::<Vec<_>>();
+        let picture = Picture {
+            size: size(4, 2),
+            rgb: grey(&[0, 10, 100, 200, 20, 30, 100, 200]),
+        };
+        let small = picture.shrink(size(2, 1));
+        assert_eq!((small.size, small.rgb), (size(2, 1), grey(&[15, 150])));
+        assert_eq!(picture.shrink(size(9, 9)), picture);
+        // Sizes that do not divide use every pixel once, and never none.
+        let white = Picture {
+            size: size(101, 37),
+            rgb: vec![255; 101 * 37 * 3],
+        };
+        for (width, height) in [(100, 36), (7, 5), (1, 1), (101, 1)] {
+            let small = white.shrink(size(width, height));
+            assert_eq!(small.size, size(width, height));
+            assert!(small.rgb.iter().all(|&colour| colour == 255));
+        }
     }
 }
