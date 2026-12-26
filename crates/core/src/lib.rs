@@ -8,4 +8,5 @@ pub mod geometry;
 pub mod message;
 pub mod name;
 pub mod picture;
+pub mod selection;
 pub mod waiting;

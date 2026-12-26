@@ -1,17 +1,34 @@
-//! A mouse for the tests. Reads `move X Y`, `press` and `release` from its input, and
-//! prints a line when the compositor has done it. Sees only the first monitor.
+//! A mouse for the tests. Reads `move X Y`, `press`, `release` and `right`, for a click,
+//! from its input, and prints a line when the compositor has done it. Sees only the first
+//! monitor. It has a keyboard too, but only for `escape`.
 
 use std::error::Error;
+use std::fs::File;
+use std::os::fd::AsFd;
 use std::time::Instant;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::protocol::wl_keyboard::{KeyState, KeymapFormat};
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::protocol::wl_pointer::ButtonState;
 use wayland_client::protocol::wl_registry::WlRegistry;
+use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1;
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1;
 
 const LEFT: u32 = 0x110;
+const RIGHT: u32 = 0x111;
+const ESCAPE: u32 = 1;
+/// The smallest layout that Sway accepts.
+const KEYS: &str = "xkb_keymap {
+    xkb_keycodes { include \"evdev\" };
+    xkb_types { include \"complete\" };
+    xkb_compat { include \"complete\" };
+    xkb_symbols { include \"pc+us\" };
+};
+\0";
 /// The size of the first monitor of the tests.
 const SIZE: (u32, u32) = (641, 360);
 
@@ -24,6 +41,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let output: WlOutput = globals.bind(&queue, 1..=1, ())?;
     let pointers: ZwlrVirtualPointerManagerV1 = globals.bind(&queue, 2..=2, ())?;
     let pointer = pointers.create_virtual_pointer_with_output(None, Some(&output), &queue, ());
+    let keyboards: ZwpVirtualKeyboardManagerV1 = globals.bind(&queue, 1..=1, ())?;
+    let seat: WlSeat = globals.bind(&queue, 1..=1, ())?;
+    let keyboard = keyboards.create_virtual_keyboard(&seat, &queue, ());
+    let keys = std::env::temp_dir().join(format!("znip-keys-{}", std::process::id()));
+    std::fs::write(&keys, KEYS)?;
+    let file = File::open(&keys)?;
+    std::fs::remove_file(keys)?;
+    let len = u32::try_from(KEYS.len())?;
+    keyboard.keymap(KeymapFormat::XkbV1.into(), file.as_fd(), len);
+    events.roundtrip(&mut App)?;
     let start = Instant::now();
     for line in std::io::stdin().lines() {
         let line = line?;
@@ -35,6 +62,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             ["press"] => pointer.button(time, LEFT, ButtonState::Pressed),
             ["release"] => pointer.button(time, LEFT, ButtonState::Released),
+            ["right"] => {
+                pointer.button(time, RIGHT, ButtonState::Pressed);
+                pointer.frame();
+                pointer.button(time, RIGHT, ButtonState::Released);
+            }
+            ["escape"] => {
+                keyboard.key(time, ESCAPE, KeyState::Pressed.into());
+                keyboard.key(time, ESCAPE, KeyState::Released.into());
+            }
             _ => return Err("unknown action".into()),
         }
         pointer.frame();
@@ -59,3 +95,6 @@ impl Dispatch<WlRegistry, GlobalListContents> for App {
 delegate_noop!(App: ignore WlOutput);
 delegate_noop!(App: ZwlrVirtualPointerV1);
 delegate_noop!(App: ZwlrVirtualPointerManagerV1);
+delegate_noop!(App: ignore WlSeat);
+delegate_noop!(App: ZwpVirtualKeyboardV1);
+delegate_noop!(App: ZwpVirtualKeyboardManagerV1);

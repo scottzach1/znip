@@ -2,6 +2,7 @@
 
 use crate::capture::{Capture, Pixels, Progress};
 use crate::daemon::{App, Output, Task};
+use crate::select_view::{Choice, Frozen, SelectView};
 use crate::socket::Client;
 use crate::store;
 use crate::wayland::Wayland;
@@ -9,17 +10,23 @@ use crate::work;
 use calloop::timer::{TimeoutAction, Timer};
 use jiff::ZonedDateTime;
 use smithay_client_toolkit::output::OutputInfo;
+use smithay_client_toolkit::shell::wlr_layer::LayerSurface;
 use std::time::Duration;
 use wayland_client::protocol::wl_output::WlOutput;
 use znip_core::bspwm::Window;
 use znip_core::cards::{self, Action};
-use znip_core::geometry::Rect;
+use znip_core::geometry::{Rect, Size};
 use znip_core::message::{self, Failure, Target};
 use znip_core::picture::Picture;
+use znip_core::selection;
 use znip_core::waiting::Waiting;
 
 /// How long a step may take. A monitor that sleeps never delivers a frame.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How long a region waits for another monitor once it has one. One that sleeps sends
+/// nothing, and what is on the others gets older meanwhile.
+const OTHERS: Duration = Duration::from_millis(300);
+const TOO_LONG: &str = "the capture takes too long. Is the monitor on?";
 /// How many pictures may be compressed at once, as each takes up to 500 MB.
 const MAX_WRITING: usize = 3;
 
@@ -36,18 +43,29 @@ pub struct Job {
     step: Step,
 }
 
-#[expect(clippy::large_enum_variant, reason = "there is only ever one")]
 enum Step {
     /// A worker asks the window manager.
     Asking,
     /// `true` for a monitor, which shows the cards too.
     Capturing(Capture, bool),
+    /// Every monitor, before the user selects a part of one.
+    Freezing(Vec<Freeze>),
+    /// The user may take as long as they like.
+    Selecting(SelectView),
     /// A worker reads the pixels.
     Reading,
 }
 
 /// A monitor, with what is known about it.
 type Monitor = (WlOutput, OutputInfo);
+
+/// A monitor that is being captured to select a part of it.
+struct Freeze {
+    monitor: Monitor,
+    /// Until it is done or has failed.
+    capture: Option<Capture>,
+    pixels: Option<Pixels>,
+}
 
 /// A picture, and what its card shows of it.
 pub struct Read {
@@ -59,7 +77,10 @@ impl App {
     /// Whether the cards would be in the picture that is being captured.
     pub fn hides_cards(&self) -> bool {
         let step = self.job.as_ref().map(|job| &job.step);
-        matches!(step, Some(Step::Capturing(_, true)))
+        matches!(
+            step,
+            Some(Step::Capturing(_, true) | Step::Freezing(_) | Step::Selecting(_))
+        )
     }
 
     /// Starts captures until one is under way or none are left. With too many pictures
@@ -87,6 +108,7 @@ impl App {
             Ok(config) => self.configure(config),
             Err(error) => return Err((client, Failure::Config(error))),
         }
+        let is_region = capture.target == Target::Region;
         let first = self.first(capture).and_then(|first| {
             self.folder.check_room()?;
             Ok(first)
@@ -106,7 +128,7 @@ impl App {
             client,
             wanted,
             about: Waiting {
-                subject: "screen".into(),
+                subject: if is_region { "region" } else { "screen" }.into(),
                 taken: String::new(),
                 output: String::new(),
             },
@@ -114,6 +136,10 @@ impl App {
             id: 0,
             step: Step::Asking,
         });
+        if is_region {
+            self.freeze();
+            return Ok(());
+        }
         if let Some(output) = output {
             self.capture_output(&output);
             return Ok(());
@@ -138,7 +164,11 @@ impl App {
     fn first(&self, capture: &message::Capture) -> Result<Option<Monitor>, String> {
         let mut outputs = self.wayland.outputs();
         match &capture.target {
-            Target::Pick | Target::Region => Err("znip cannot do that yet".into()),
+            Target::Pick => Err("znip cannot do that yet".into()),
+            Target::Region => {
+                let first = outputs.next().ok_or("there is no monitor")?;
+                Ok(Some(first))
+            }
             Target::Window => Ok(None),
             Target::Screen { output: Some(name) } => {
                 let named = outputs.find(|(_, info)| info.name.as_ref() == Some(name));
@@ -162,16 +192,43 @@ impl App {
         // Before the compositor hears about the capture.
         self.refresh();
         self.stop_limit();
-        let timer = Timer::from_duration(PATIENCE);
+        if self.select_view().is_some() {
+            // The user may take as long as they like, but only while somebody waits for it.
+            // Otherwise nothing but a key would end what covers the whole screen.
+            let handle = self.handle();
+            let client = self.job.as_ref().map(|job| &job.client);
+            self.limit = client.and_then(|client| {
+                client.when_gone(handle, |app| {
+                    // This one ends by itself.
+                    app.limit = None;
+                    app.choose(Choice::Cancel);
+                })
+            });
+        } else {
+            self.limit_to(PATIENCE);
+        }
+        id
+    }
+
+    /// Gives the step that is under way this much time from now.
+    fn limit_to(&mut self, patience: Duration) {
+        self.stop_limit();
+        let Some(id) = self.job.as_ref().map(|job| job.id) else {
+            return;
+        };
+        let timer = Timer::from_duration(patience);
         let token = self.handle().insert_source(timer, move |_, (), app| {
             // This one ends by itself.
             app.limit = None;
             match &app.job {
-                Some(job) if job.id == id => app.fail(match job.step {
-                    Step::Asking => "zbspwm takes too long to answer",
-                    Step::Capturing(..) => "the capture takes too long. Is the monitor on?",
-                    Step::Reading => "reading the picture takes too long",
-                }),
+                Some(job) if job.id == id => match job.step {
+                    Step::Asking => app.fail("zbspwm takes too long to answer"),
+                    Step::Capturing(..) => app.fail(TOO_LONG),
+                    // Another monitor may be there to select from.
+                    Step::Freezing(_) => app.select(TOO_LONG),
+                    Step::Selecting(_) => {}
+                    Step::Reading => app.fail("reading the picture takes too long"),
+                },
                 _ => {}
             }
             TimeoutAction::Drop
@@ -180,7 +237,6 @@ impl App {
             Ok(token) => self.limit = Some(token),
             Err(error) => eprintln!("znip: cannot limit the time for a capture: {error}"),
         }
-        id
     }
 
     fn stop_limit(&mut self) {
@@ -191,8 +247,12 @@ impl App {
 
     /// Ends the capture under way, from whichever step.
     fn fail(&mut self, error: &str) {
+        self.stop(Failure::Failed(error.into()));
+    }
+
+    fn stop(&mut self, failure: Failure) {
         if let Some(job) = self.job.take() {
-            job.client.fail(error);
+            job.client.reply(Err(failure));
         }
         self.next();
     }
@@ -265,22 +325,137 @@ impl App {
     }
 
     /// Passes an event on to the capture that it is for.
-    pub fn on_capture(&mut self, event: impl FnOnce(&Wayland, &mut Capture) -> Option<Progress>) {
+    pub fn on_capture(
+        &mut self,
+        is_it: impl Fn(&Capture) -> bool,
+        event: impl FnOnce(&Wayland, &mut Capture) -> Progress,
+    ) {
+        match self.job.as_mut().map(|job| &mut job.step) {
+            Some(Step::Capturing(capture, _)) if is_it(capture) => {
+                match event(&self.wayland, capture) {
+                    Progress::Waiting => {}
+                    Progress::Failed(error) => self.fail(&error),
+                    Progress::Done(pixels) => self.read(pixels, None),
+                }
+            }
+            Some(Step::Freezing(monitors)) => {
+                let mut captures = monitors.iter_mut();
+                let Some((capture, pixels)) = captures.find_map(|monitor| {
+                    let capture = &mut monitor.capture;
+                    let is_it = capture.as_ref().is_some_and(&is_it);
+                    is_it.then_some((capture, &mut monitor.pixels))
+                }) else {
+                    return;
+                };
+                let Some(progress) = capture.as_mut().map(|c| event(&self.wayland, c)) else {
+                    return;
+                };
+                let mut error = String::new();
+                match progress {
+                    Progress::Waiting => return,
+                    Progress::Failed(message) => error = message,
+                    Progress::Done(done) => *pixels = Some(done),
+                }
+                *capture = None;
+                if monitors.iter().all(|monitor| monitor.capture.is_none()) {
+                    self.select(&error);
+                } else if monitors.iter().any(|monitor| monitor.pixels.is_some()) {
+                    self.limit_to(OTHERS);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Captures every monitor, before anything is shown on them.
+    fn freeze(&mut self) {
+        let monitors = self.wayland.outputs().map(|monitor| Freeze {
+            capture: Some(Capture::of_output(&self.wayland, &monitor.0)),
+            pixels: None,
+            monitor,
+        });
+        let monitors = monitors.collect();
+        self.enter(Step::Freezing(monitors));
+    }
+
+    /// Lets the user select on the monitors that could be captured. `error` is why there
+    /// are none, if so.
+    fn select(&mut self, error: &str) {
         let Some(Job {
-            step: Step::Capturing(capture, _),
+            step: Step::Freezing(monitors),
             ..
         }) = &mut self.job
         else {
             return;
         };
-        match event(&self.wayland, capture) {
-            None | Some(Progress::Waiting) => {}
-            Some(Progress::Failed(error)) => self.fail(&error),
-            Some(Progress::Done(pixels)) => self.read(pixels),
+        let frozen: Vec<_> = std::mem::take(monitors)
+            .into_iter()
+            .filter_map(|monitor| {
+                let (output, info) = monitor.monitor;
+                monitor.pixels.map(|pixels| Frozen {
+                    output,
+                    info,
+                    pixels,
+                })
+            })
+            .collect();
+        if frozen.is_empty() {
+            return self.fail(error);
+        }
+        match SelectView::new(&self.wayland, frozen) {
+            Ok(view) => drop(self.enter(Step::Selecting(view))),
+            Err(error) => self.fail(&error),
         }
     }
 
-    fn read(&mut self, pixels: Pixels) {
+    pub fn select_view(&mut self) -> Option<&mut SelectView> {
+        match &mut self.job.as_mut()?.step {
+            Step::Selecting(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    /// The seat has a new keyboard, or its first.
+    pub fn on_keyboard(&mut self) {
+        if let Some(Job {
+            step: Step::Selecting(view),
+            ..
+        }) = &mut self.job
+        {
+            view.listen(&self.wayland);
+        }
+    }
+
+    /// Returns whether the surface is for selecting.
+    pub fn on_select_configured(&mut self, layer: &LayerSurface, size: Size) -> bool {
+        let view = self.select_view();
+        view.is_some_and(|view| view.configured(layer, size))
+    }
+
+    pub fn on_select_closed(&mut self, layer: &LayerSurface) {
+        let view = self.select_view();
+        if view.is_some_and(|view| !view.closed(layer)) {
+            self.fail("the monitor is gone");
+        }
+    }
+
+    /// Ends the selection.
+    pub fn choose(&mut self, choice: Choice) {
+        if self.select_view().is_none() {
+            return;
+        }
+        match choice {
+            Choice::Cancel => self.stop(Failure::Cancelled),
+            Choice::Region(frozen, part, surface) => {
+                self.show_on(&frozen.info);
+                self.read(frozen.pixels, Some((part, surface)));
+            }
+        }
+    }
+
+    /// Lets a worker make a picture, or one of a part that was selected on a surface of
+    /// that size.
+    fn read(&mut self, pixels: Pixels, part: Option<(Rect, Size)>) {
         let id = self.enter(Step::Reading);
         let Some(job) = &mut self.job else {
             return;
@@ -288,9 +463,14 @@ impl App {
         job.about.taken = ZonedDateTime::now().to_string();
         let scale = job.scale;
         work::start(&self.workers, id, move || {
-            Output::Read(pixels.read().map(|picture| Read {
-                thumbnail: picture.shrink(cards::thumbnail(picture.size, scale)),
-                picture,
+            Output::Read(pixels.read().map(|mut picture| {
+                if let Some((part, surface)) = part {
+                    picture = picture.crop(selection::to_pixels(part, surface, picture.size));
+                }
+                Read {
+                    thumbnail: picture.shrink(cards::thumbnail(picture.size, scale)),
+                    picture,
+                }
             }))
         });
     }

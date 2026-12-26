@@ -147,7 +147,8 @@ impl Sway {
         command
     }
 
-    /// Does something with a mouse: `move X Y`, `press` or `release`.
+    /// Does something with a mouse: `move X Y`, `press`, `release` or `right`, or
+    /// presses `escape`.
     pub fn mouse(&mut self, actions: &[&str]) {
         if self.pointer.is_none() {
             let mut helper = self.helper("pointer");
@@ -258,6 +259,14 @@ impl Sway {
     pub fn count(&self, what: &str) -> usize {
         let events = fs::read_to_string(self.dir.join("clicks")).unwrap();
         events.lines().filter(|line| *line == what).count()
+    }
+
+    pub fn close_windows(&mut self) {
+        for mut window in self.windows.drain(..) {
+            window.kill().unwrap();
+            window.wait().unwrap();
+        }
+        wait_for("empty screen", || self.focused_window().is_none());
     }
 
     /// Waits until the newest window has drawn itself with this size.
@@ -413,6 +422,12 @@ impl Drop for Sway {
 }
 
 impl Started {
+    /// Ends it, as Ctrl+C or `pkill` would.
+    pub fn kill(mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+
     pub fn done(mut self) -> Finished {
         wait_for("end of a command", || self.0.try_wait().unwrap().is_some());
         Finished(self.0.wait_with_output().unwrap())

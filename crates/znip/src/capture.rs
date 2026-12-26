@@ -1,20 +1,22 @@
 //! Capturing one frame of a monitor or a window with `ext-image-copy-capture-v1`.
 
 use crate::daemon::App;
-use crate::wayland::Wayland;
+use crate::wayland::{Silent, Wayland};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::shm::raw::RawPool;
-use wayland_client::protocol::wl_buffer::{self, WlBuffer};
-use wayland_client::protocol::wl_output::WlOutput;
+use wayland_client::protocol::wl_buffer::WlBuffer;
+use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_shm;
 use wayland_client::{Connection, QueueHandle, WEnum};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
-use wayland_protocols::ext::image_capture_source::v1::client::ext_foreign_toplevel_image_capture_source_manager_v1::{self, ExtForeignToplevelImageCaptureSourceManagerV1};
-use wayland_protocols::ext::image_capture_source::v1::client::ext_image_capture_source_v1::{self, ExtImageCaptureSourceV1};
-use wayland_protocols::ext::image_capture_source::v1::client::ext_output_image_capture_source_manager_v1::{self, ExtOutputImageCaptureSourceManagerV1};
-use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::{self as frame, ExtImageCopyCaptureFrameV1, FailureReason};
-use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::{self, ExtImageCopyCaptureManagerV1, Options};
-use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::{self as session, ExtImageCopyCaptureSessionV1};
+use wayland_protocols::ext::image_capture_source::v1::client::ext_image_capture_source_v1::ExtImageCaptureSourceV1;
+use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::{
+    self as frame, ExtImageCopyCaptureFrameV1, FailureReason,
+};
+use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::Options;
+use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::{
+    self as session, ExtImageCopyCaptureSessionV1,
+};
 use znip_core::geometry::Size;
 use znip_core::picture::{Format, Picture, Transform};
 
@@ -47,7 +49,9 @@ struct Frame {
 pub struct Pixels {
     pool: RawPool,
     size: Size,
+    code: wl_shm::Format,
     format: Format,
+    turned: wl_output::Transform,
     transform: Transform,
 }
 
@@ -61,9 +65,7 @@ pub enum Progress {
 impl Capture {
     pub fn of_output(wayland: &Wayland, output: &WlOutput) -> Self {
         let queue = &wayland.queue;
-        let source = wayland
-            .output_sources
-            .create_source(output, queue, Captured);
+        let source = wayland.output_sources.create_source(output, queue, Silent);
         Self::new(wayland, &source)
     }
 
@@ -73,7 +75,7 @@ impl Capture {
     ) -> Result<Self, String> {
         let sources = wayland.window_sources.as_ref();
         let sources = sources.ok_or("the compositor cannot capture windows")?;
-        let source = sources.create_source(window, &wayland.queue, Captured);
+        let source = sources.create_source(window, &wayland.queue, Silent);
         Ok(Self::new(wayland, &source))
     }
 
@@ -124,11 +126,14 @@ impl Capture {
     fn on_frame(&mut self, event: frame::Event, wayland: &Wayland) -> Progress {
         match event {
             frame::Event::Transform { transform } => {
-                let transform = Transform::from_code(transform.into());
-                let Some((frame, transform)) = self.frame.as_mut().zip(transform) else {
+                let known = Transform::from_code(transform.into());
+                let (Some(frame), Some(known), WEnum::Value(turned)) =
+                    (&mut self.frame, known, transform)
+                else {
                     return Progress::Failed("the compositor turned the picture oddly".into());
                 };
-                frame.pixels.transform = transform;
+                frame.pixels.transform = known;
+                frame.pixels.turned = turned;
             }
             frame::Event::Ready => {
                 if let Some(frame) = self.frame.take() {
@@ -189,7 +194,7 @@ impl Capture {
         let mut pool = RawPool::new(len, &wayland.shm)
             .map_err(|error| format!("no memory for the picture: {error}"))?;
         let queue = &wayland.queue;
-        let buffer = pool.create_buffer(0, width, height, row, code, Captured, queue);
+        let buffer = pool.create_buffer(0, width, height, row, code, Silent, queue);
         let frame = self.session.create_frame(queue, Captured);
         frame.attach_buffer(&buffer);
         frame.damage_buffer(0, 0, width, height);
@@ -200,7 +205,9 @@ impl Capture {
             pixels: Pixels {
                 pool,
                 size: self.size,
+                code,
                 format,
+                turned: wl_output::Transform::Normal,
                 transform: Transform::default(),
             },
         })
@@ -223,6 +230,20 @@ impl Frame {
 }
 
 impl Pixels {
+    /// To show them as they are, after [`Self::turned`].
+    pub fn buffer(&mut self, queue: &QueueHandle<App>) -> WlBuffer {
+        // A frame was captured into one like it, so the numbers fit.
+        let side = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+        let (width, height) = (side(self.size.width), side(self.size.height));
+        let row = width * i32::from(self.format.bytes);
+        let pool = &mut self.pool;
+        pool.create_buffer(0, width, height, row, self.code, Silent, queue)
+    }
+
+    pub fn turned(&self) -> wl_output::Transform {
+        self.turned
+    }
+
     /// Takes a moment, so only for workers.
     pub fn read(mut self) -> Result<Picture, String> {
         Picture::read(self.pool.mmap(), self.size, self.format, self.transform)
@@ -241,9 +262,10 @@ impl Dispatch2<ExtImageCopyCaptureSessionV1, App> for Captured {
         _: &Connection,
         _: &QueueHandle<App>,
     ) {
-        app.on_capture(|wayland, capture| {
-            (capture.session == *session).then(|| capture.on_session(event, wayland))
-        });
+        app.on_capture(
+            |capture| capture.session == *session,
+            |wayland, capture| capture.on_session(event, wayland),
+        );
     }
 }
 
@@ -256,35 +278,14 @@ impl Dispatch2<ExtImageCopyCaptureFrameV1, App> for Captured {
         _: &Connection,
         _: &QueueHandle<App>,
     ) {
-        app.on_capture(|wayland, capture| {
-            let own = capture.frame.as_ref().map(|own| &own.frame);
-            (own == Some(frame)).then(|| capture.on_frame(event, wayland))
-        });
+        app.on_capture(
+            |capture| {
+                capture
+                    .frame
+                    .as_ref()
+                    .is_some_and(|own| own.frame == *frame)
+            },
+            |wayland, capture| capture.on_frame(event, wayland),
+        );
     }
-}
-
-/// These have no events that matter.
-macro_rules! ignore {
-    ($($object:ty: $event:ty),* $(,)?) => {$(
-        impl Dispatch2<$object, App> for Captured {
-            fn event(
-                &self,
-                _: &mut App,
-                _: &$object,
-                _: $event,
-                _: &Connection,
-                _: &QueueHandle<App>,
-            ) {
-            }
-        }
-    )*};
-}
-
-ignore! {
-    WlBuffer: wl_buffer::Event,
-    ExtImageCaptureSourceV1: ext_image_capture_source_v1::Event,
-    ExtImageCopyCaptureManagerV1: ext_image_copy_capture_manager_v1::Event,
-    ExtOutputImageCaptureSourceManagerV1: ext_output_image_capture_source_manager_v1::Event,
-    ExtForeignToplevelImageCaptureSourceManagerV1:
-        ext_foreign_toplevel_image_capture_source_manager_v1::Event,
 }

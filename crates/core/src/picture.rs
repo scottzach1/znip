@@ -1,6 +1,6 @@
 //! Pictures, and making them from what the compositor captured.
 
-use crate::geometry::Size;
+use crate::geometry::{Rect, Size};
 
 /// Always the right way up, with a byte each for red, green and blue, and nothing
 /// between the rows.
@@ -141,6 +141,32 @@ impl Picture {
         Ok(Self { size, rgb })
     }
 
+    /// Cuts out a part, or as much of it as there is.
+    pub fn crop(&self, part: Rect) -> Self {
+        let length = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+        let part = part.intersection(Rect {
+            x: 0,
+            y: 0,
+            width: length(self.size.width),
+            height: length(self.size.height),
+        });
+        let number = |number: i32| usize::try_from(number).unwrap_or(0);
+        let row = self.size.width as usize * 3;
+        let (from, len) = (number(part.x) * 3, number(part.width) * 3);
+        let rows = self.rgb.chunks_exact(row.max(1));
+        let rows = rows.skip(number(part.y)).take(number(part.height));
+        Self {
+            size: Size {
+                width: part.width.unsigned_abs(),
+                height: part.height.unsigned_abs(),
+            },
+            rgb: rows
+                .flat_map(|row| &row[from..from + len])
+                .copied()
+                .collect(),
+        }
+    }
+
     /// Scales down to `size`, where each pixel is the average of those it stands for.
     /// Sides that are not smaller stay as they are.
     pub fn shrink(&self, size: Size) -> Self {
@@ -224,6 +250,30 @@ mod tests {
             assert_eq!(read(code, number), [50, 100, 200]);
         }
         assert_eq!(Format::from_code(u32::from_le_bytes(*b"NV12")), None);
+    }
+
+    #[test]
+    fn a_part_can_be_cut_out() {
+        let rgb: Vec<_> = (0..5 * 4 * 3).collect();
+        let picture = Picture {
+            size: size(5, 4),
+            rgb,
+        };
+        let crop = |x, y, width, height| {
+            picture.crop(Rect {
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        let part = crop(3, 1, 2, 2);
+        assert_eq!(part.size, size(2, 2));
+        assert_eq!(part.rgb, [24, 25, 26, 27, 28, 29, 39, 40, 41, 42, 43, 44]);
+        assert_eq!(crop(0, 0, 5, 4), picture);
+        assert_eq!(crop(-3, -3, 99, 99), picture);
+        assert_eq!(crop(4, 3, 9, 9).rgb, [57, 58, 59]);
+        assert!(crop(5, 0, 1, 1).rgb.is_empty());
     }
 
     #[test]

@@ -99,14 +99,16 @@ Only one job runs at a time. Up to five more wait their turn, and any after that
 refused. While the user selects, all are.
 
 Each step is a variant of `enum Step` with the data that it needs, so that a buffer or
-surface cannot outlive its step. Every step but Selecting has five seconds. These all
+surface cannot outlive its step. Every step but Selecting has five seconds. Once one
+monitor is frozen, the others have 0.3 seconds. These all
 end in one function that drops the step and replies:
 
 - the time is up, for example because the monitor sleeps
 - a session stops, a frame fails, or a surface is closed because its monitor is gone
 - a worker fails or panics
 
-If the command has gone away meanwhile, the capture goes on without a reply.
+If the command has gone away meanwhile, the capture goes on without a reply. Only
+Selecting is cancelled then, since it covers the whole screen.
 
 **No step shows or hides cards itself.** After every change, the cards are drawn as they
 should be now, and the step alone says whether they may be seen: not while capturing a

@@ -92,14 +92,20 @@ every card. Its input region covers only the cards, so clicks beside them reach
 the window below. It never takes the keyboard. If more cards wait than are visible, the
 oldest one has edges of others behind it.
 
-The selection screen is a surface on every monitor that shows its frozen picture,
-and it takes the keyboard for Escape. Its exclusive zone is -1, so that it also covers
-bars. `wp_viewporter` maps the picture's pixels to the size of the surface, so that what
-is selected is exactly what is captured, also at a scale such as 1.25.
+The selection screen is a surface on every monitor that shows its frozen picture. Its
+exclusive zone is -1, so that it also covers bars. `wp_viewporter` maps the picture's
+pixels to the size of the surface, so that what is selected is what is captured, also at
+a scale such as 1.25. A monitor that cannot be captured, because it sleeps, is left out.
 
-The frozen picture is drawn once. The darker surroundings and the border are
-subsurfaces above it, each a single pixel that the compositor stretches, as zbspwm does
-for its colours. So moving the pointer does not redraw 5120×1440 pixels.
+The buffer of the capture is what is shown, with its own `transform`, so nothing is
+copied. The darker surroundings and the border are subsurfaces above it, each a single
+pixel (`wp_single_pixel_buffer_v1`) that the compositor stretches, as zbspwm does for its
+colours. So moving the pointer does not redraw 5120×1440 pixels.
+
+Escape or the right button cancels. znip only has a keyboard while something is
+selected. It looks for the key by its number, because finding out what the layout calls
+Escape would need libxkbcommon. If the layout moves Escape elsewhere, the key at the usual
+place still cancels.
 
 `znip window --pick` uses the same kind of surface, but shows a border on the live
 screen, and captures the window itself after the click. The cards are hidden for both,
@@ -232,4 +238,4 @@ Checked on 2026-12-27 on the RTX 3080 with river 0.5.2 and wlroots 0.20.3.
 | The capture protocol is still in staging and could change | Only `capture` uses it. Changes that break it get a new name |
 | zbspwm changes its replies | The river test uses the real one |
 | zbspwm cannot tell where windows are | `--pick` waits for #13. Everything else works without it |
-| Frozen pictures of large monitors need a lot of memory | They exist only while selecting. Measured in #12 |
+| Frozen pictures of large monitors need a lot of memory | They exist only while selecting. River uses 3 bytes for a pixel, so 5120×1440 needs 22 MB |

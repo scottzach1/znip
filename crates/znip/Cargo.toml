@@ -20,6 +20,7 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 znip-core.workspace = true
 
 [dev-dependencies]
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 [lints]

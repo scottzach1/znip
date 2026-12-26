@@ -250,6 +250,9 @@ impl App {
                 self.clear();
                 client.reply(Ok(Done::default()));
             }
+            Request::Capture(_) if self.select_view().is_some() => {
+                client.fail("a part of the screen is being selected");
+            }
             Request::Capture(_) if self.waiting.len() >= MAX_WAITING => {
                 client.fail("too many captures are waiting");
             }

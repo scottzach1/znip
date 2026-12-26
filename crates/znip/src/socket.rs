@@ -121,6 +121,22 @@ impl Client {
             let _ = self.0.write_all(&line);
         }
     }
+
+    /// Does something once the command has ended without waiting for its answer. Returns
+    /// nothing if it cannot be watched.
+    pub fn when_gone(
+        &self,
+        handle: &LoopHandle<'static, App>,
+        act: impl Fn(&mut App) + 'static,
+    ) -> Option<RegistrationToken> {
+        // It has sent its only line, so nothing but its end can follow.
+        let source = Generic::new(self.0.try_clone().ok()?, Interest::READ, Mode::Level);
+        let watch = handle.insert_source(source, move |_, _, app| {
+            act(app);
+            Ok(PostAction::Remove)
+        });
+        watch.ok()
+    }
 }
 
 /// Starts to take requests. The caller has to hold the lock, because a socket that is

@@ -15,6 +15,8 @@ use znip_core::message::{self, Failure, Reply, Request};
 
 /// How long a daemon may take to start.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// How soon a daemon that is about to end hangs up.
+const ENDING: Duration = Duration::from_millis(500);
 
 /// Asks the daemon, and prints where the capture was saved.
 pub fn run(request: &Request) -> Result<(), Failure> {
@@ -41,10 +43,16 @@ fn ask(session: &Session, request: &Request) -> Result<Option<Reply>, String> {
             None if *request == Request::Quit => return Ok(None),
             None => start(session)?,
         };
+        let start = Instant::now();
         let line = exchange(stream, &message::encode(request)?);
         if !line.is_empty() {
             let error = "cannot understand the background process, end it with: pkill znip";
             return message::decode(&line).map(Some).map_err(|_| error.into());
+        }
+        // One that ends says so at once. This one was at work, and whatever ended it
+        // should not have to do it again, above all not with a selection on screen.
+        if start.elapsed() > ENDING {
+            break;
         }
     }
     Err("the background process ended before it was done".into())

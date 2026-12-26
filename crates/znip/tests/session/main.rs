@@ -10,6 +10,7 @@
 
 mod capture;
 mod cards;
+mod region;
 mod sway;
 
 use std::io::{ErrorKind, Read, Write};

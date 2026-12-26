@@ -9,6 +9,7 @@ mod daemon;
 mod desktop;
 mod draw;
 mod jobs;
+mod select_view;
 mod socket;
 mod store;
 mod wayland;
