@@ -1,5 +1,8 @@
 //! znip, screenshots for Wayland that wait in a corner. See docs/architecture.md.
 
+// They panic if they cannot write. log.rs does not. Not in Cargo.toml, as tests may.
+#![warn(clippy::print_stderr, clippy::print_stdout)]
+
 mod capture;
 mod card_view;
 mod cli;
@@ -9,6 +12,7 @@ mod daemon;
 mod desktop;
 mod draw;
 mod jobs;
+mod log;
 mod select_view;
 mod socket;
 mod store;
@@ -17,17 +21,18 @@ mod work;
 
 use cli::Command;
 use socket::Session;
+use std::io::Write;
 use std::process::ExitCode;
 use znip_core::message::Failure;
 
 fn main() -> ExitCode {
     let result = match cli::parse(std::env::args_os().skip(1)) {
         Ok(Command::Help) => {
-            print!("{}", cli::USAGE);
+            let _ = write!(std::io::stdout(), "{}", cli::USAGE);
             Ok(())
         }
         Ok(Command::Version) => {
-            println!("znip {}", env!("CARGO_PKG_VERSION"));
+            let _ = writeln!(std::io::stdout(), "znip {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Ok(Command::Daemon) => {
@@ -35,7 +40,7 @@ fn main() -> ExitCode {
             return match Session::from_env().and_then(|session| daemon::run(&session)) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
-                    eprintln!("znip: {error}");
+                    log::log(&error);
                     ExitCode::FAILURE
                 }
             };

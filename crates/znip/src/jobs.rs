@@ -2,6 +2,7 @@
 
 use crate::capture::{Capture, Pixels, Progress};
 use crate::daemon::{App, Output, Task};
+use crate::log::log;
 use crate::select_view::{Choice, SelectView};
 use crate::socket::Client;
 use crate::store;
@@ -230,7 +231,7 @@ impl App {
             match &app.job {
                 Some(job) if job.id == id => match job.step {
                     Step::Asking if job.windows.is_some() => {
-                        eprintln!("znip: no windows to click: zbspwm takes too long to answer");
+                        log("no windows to click: zbspwm takes too long to answer");
                         app.freeze();
                     }
                     Step::Asking => app.fail("zbspwm takes too long to answer"),
@@ -246,7 +247,7 @@ impl App {
         });
         match token {
             Ok(token) => self.limit = Some(token),
-            Err(error) => eprintln!("znip: cannot limit the time for a capture: {error}"),
+            Err(error) => log(&format!("cannot limit the time for a capture: {error}")),
         }
     }
 
@@ -287,10 +288,8 @@ impl App {
             // Without them it is still good for dragging.
             match result {
                 Some(Output::Windows(Ok(placed))) => *windows = placed,
-                Some(Output::Windows(Err(error))) => {
-                    eprintln!("znip: no windows to click: {error}")
-                }
-                _ => eprintln!("znip: a worker crashed"),
+                Some(Output::Windows(Err(error))) => log(&format!("no windows to click: {error}")),
+                _ => log("a worker crashed"),
             }
             return self.freeze();
         }
@@ -496,14 +495,17 @@ impl App {
         job.about.taken = ZonedDateTime::now().to_string();
         let scale = self.wayland.largest_scale();
         work::start(&self.workers, id, move || {
-            Output::Read(pixels.read().map(|mut picture| {
+            Output::Read(pixels.read().and_then(|mut picture| {
                 if let Some((part, surface)) = part {
                     picture = picture.crop(selection::to_pixels(part, surface, picture.size));
                 }
-                Read {
+                if picture.rgb.is_empty() {
+                    return Err("there is nothing in the picture".into());
+                }
+                Ok(Read {
                     thumbnail: picture.shrink(cards::thumbnail(picture.size, scale)),
                     picture,
-                }
+                })
             }))
         });
     }

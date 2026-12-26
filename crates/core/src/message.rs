@@ -60,7 +60,17 @@ pub enum Failure {
     Cancelled,
 }
 
+/// Much longer than any reason that helps somebody.
+const MAX_REASON: usize = 1024;
+
 impl Failure {
+    /// A reason can repeat what somebody sent, and a reply has to stay below [`MAX_BYTES`].
+    pub fn shorten(&mut self) {
+        if let Self::Failed(reason) | Self::Config(reason) = self {
+            reason.truncate(reason.floor_char_boundary(MAX_REASON));
+        }
+    }
+
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Failed(_) => 1,
@@ -84,6 +94,18 @@ pub fn decode<'a, T: Deserialize<'a>>(line: &'a [u8]) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reason_is_short() {
+        // Not one that would be cut within a letter, or that needs several bytes as JSON.
+        for text in ["\u{1}", "€"] {
+            let mut failure = Failure::Config(text.repeat(100_000));
+            failure.shorten();
+            let line = encode(&failure).unwrap();
+            assert!((1000..MAX_BYTES / 4).contains(&line.len()));
+            assert!(decode::<Failure>(&line).is_ok());
+        }
+    }
 
     #[test]
     fn messages_survive_the_way() {

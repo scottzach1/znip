@@ -5,6 +5,7 @@ use crate::client;
 use crate::clipboard;
 use crate::desktop::Desktop;
 use crate::jobs::{Job, Read};
+use crate::log::log;
 use crate::socket::{self, Client, Session};
 use crate::store::{self, Folder};
 use crate::wayland::{self, Wayland};
@@ -99,7 +100,7 @@ pub struct Found {
     about: Waiting,
 }
 
-/// More than were ever open at once with millions of pastes.
+/// Many more than wait for znip at once, unless a program does nothing but paste.
 const MANY_FILES: u64 = 8192;
 
 /// Every program that pastes sends a file, and the Wayland library takes in all that wait
@@ -112,10 +113,10 @@ fn allow_many_files() {
     let mut limit = getrlimit(Resource::Nofile);
     limit.current = limit.maximum;
     if let Err(error) = setrlimit(Resource::Nofile, limit) {
-        eprintln!("znip: cannot open more files: {error}");
+        log(&format!("cannot open more files: {error}"));
     }
     if limit.maximum.is_some_and(|maximum| maximum < MANY_FILES) {
-        eprintln!("znip: the system allows few open files, so many pastes at once can end this");
+        log("the system allows few open files, so many pastes at once can end this");
     }
 }
 
@@ -125,7 +126,7 @@ pub fn run(session: &Session) -> Result<(), String> {
     let Some(lock) = session.lock()? else {
         // Not into the log, which belongs to the other one.
         if std::io::stderr().is_terminal() {
-            eprintln!("znip: the background process is already there");
+            log("the background process is already there");
         }
         return Ok(());
     };
@@ -191,7 +192,7 @@ pub fn run(session: &Session) -> Result<(), String> {
         app.end();
     }
     if let Err(error) = std::fs::remove_file(session.socket()) {
-        eprintln!("znip: cannot remove the socket: {error}");
+        log(&format!("cannot remove the socket: {error}"));
     }
     drop(lock);
     // Only now, as this also tells commands that are still in line that it has ended.
@@ -447,7 +448,7 @@ impl App {
                         }),
                     }),
                     Err(error) => {
-                        eprintln!("znip: cannot show waiting capture {id}: {error}");
+                        log(&format!("cannot show waiting capture {id}: {error}"));
                         damaged.push(id);
                     }
                 }

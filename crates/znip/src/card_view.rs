@@ -4,6 +4,7 @@
 //! change its size with every card. Only the cards themselves take clicks.
 
 use crate::draw::{self, Hover};
+use crate::log::log;
 use crate::wayland::Wayland;
 use smithay_client_toolkit::compositor::Region;
 use smithay_client_toolkit::seat::pointer::{BTN_LEFT, PointerEvent, PointerEventKind};
@@ -89,7 +90,7 @@ impl CardView {
             let Some(surface) = known else {
                 match Surface::new(wayland, output, name, corner) {
                     Ok(surface) => self.surfaces.push(surface),
-                    Err(error) => eprintln!("znip: cannot show the cards: {error}"),
+                    Err(error) => log(&format!("cannot show the cards: {error}")),
                 }
                 continue;
             };
@@ -123,7 +124,7 @@ impl CardView {
             if surface.drawn.as_ref() != Some(&drawn)
                 && let Err(error) = surface.draw(drawn, wayland, pictures)
             {
-                eprintln!("znip: cannot draw the cards: {error}");
+                log(&format!("cannot draw the cards: {error}"));
             }
         }
     }

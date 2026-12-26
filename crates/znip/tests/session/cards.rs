@@ -311,7 +311,7 @@ fn cards_survive_their_monitor() {
 fn a_greedy_program_does_not_stop_others() {
     let mut sway = open();
     sway.znip("screen --copy").succeeds();
-    sway.start_greedy(3000);
+    sway.start_greedy("3000");
     // Every place for a program that pastes is taken for five seconds, and there are no
     // more of them.
     wait_for("full places", || sway.threads() > 16);
@@ -332,6 +332,17 @@ fn a_greedy_program_does_not_stop_others() {
 
 #[test]
 #[ignore = "needs sway"]
+fn a_program_that_breaks_every_paste_cannot_fill_the_log() {
+    let mut sway = open();
+    sway.znip("screen --copy").succeeds();
+    sway.start_greedy("3000 broken");
+    wait_for("paste", || !sway.clipboard(PASTE).is_empty());
+    let log = sway.log();
+    assert_eq!(log.matches("cannot paste").count(), 1, "{log}");
+}
+
+#[test]
+#[ignore = "needs sway"]
 fn a_daemon_without_files_pauses_and_goes_on() {
     let sway = open();
     sway.znip("screen").succeeds();
@@ -339,8 +350,10 @@ fn a_daemon_without_files_pauses_and_goes_on() {
     sway.limit_files(3);
     let command = sway.start_znip("clear");
     std::thread::sleep(Duration::from_millis(1500));
-    let failures = sway.log().matches("cannot accept a command").count();
-    assert!((1..=3).contains(&failures), "{failures} failures");
+    assert!(sway.log().contains("cannot accept a command"));
+    assert_eq!(sway.daemons(), 1);
+    let work = sway.work();
+    assert!(work < 50, "{work}");
     sway.limit_files(1024);
     command.done().succeeds();
     assert!(sway.kept().is_empty());

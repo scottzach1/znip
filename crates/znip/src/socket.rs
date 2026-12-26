@@ -2,6 +2,7 @@
 //! the user can open.
 
 use crate::daemon::App;
+use crate::log::log;
 use calloop::generic::Generic;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
@@ -115,7 +116,10 @@ impl Client {
 
     /// The answer always fits into the socket's buffer, so this never waits. A command
     /// that is gone only loses it.
-    pub fn reply(mut self, result: Result<Done, Failure>) {
+    pub fn reply(mut self, mut result: Result<Done, Failure>) {
+        if let Err(failure) = &mut result {
+            failure.shorten();
+        }
         let version = VERSION.into();
         if let Ok(line) = message::encode(&Reply { version, result }) {
             let _ = self.0.write_all(&line);
@@ -164,14 +168,14 @@ pub fn listen(
         match listener.accept() {
             Ok((stream, _)) if Rc::strong_count(&clients) <= MAX_CLIENTS => {
                 if let Err(error) = receive(stream, clients.clone(), app.handle()) {
-                    eprintln!("znip: cannot serve a command: {error}");
+                    log(&format!("cannot serve a command: {error}"));
                 }
             }
             Ok(_) => {}
             Err(error) if error.kind() == ErrorKind::WouldBlock => {}
             // The command still waits, so without a pause this would never stop.
             Err(error) => {
-                eprintln!("znip: cannot accept a command: {error}");
+                log(&format!("cannot accept a command: {error}"));
                 if let Some(token) = listening.get() {
                     return Ok(pause(token, app.handle()));
                 }
@@ -228,7 +232,7 @@ fn receive(
                     Ok(request) => app.serve(client, request),
                     Err(error) => client.fail(&error),
                 },
-                Err(error) => eprintln!("znip: cannot answer a command: {error}"),
+                Err(error) => log(&format!("cannot answer a command: {error}")),
             }
         }
         Ok(PostAction::Remove)

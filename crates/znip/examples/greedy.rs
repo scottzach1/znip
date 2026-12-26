@@ -1,5 +1,7 @@
 //! A program for the tests that asks for the picture in the clipboard again and again, and
-//! never reads it. Usage: greedy COUNT
+//! never reads it. Usage: greedy COUNT [broken]
+//!
+//! With `broken` it sends something that cannot be written to, so that every one fails.
 
 use std::error::Error;
 use std::io::Read;
@@ -35,9 +37,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut app = App::default();
     events.roundtrip(&mut app)?;
     let offer = app.offer.take().ok_or("nothing was copied")?;
-    let (_from, to) = std::io::pipe()?;
+    let (from, to) = std::io::pipe()?;
+    let is_broken = std::env::args().nth(2).is_some();
+    let to = if is_broken { from.as_fd() } else { to.as_fd() };
     for done in 0..count {
-        offer.receive("image/png".into(), to.as_fd());
+        offer.receive("image/png".into(), to);
         // Only so many files fit into one message.
         if done % 20 == 0 {
             events.roundtrip(&mut app)?;

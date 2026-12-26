@@ -1,6 +1,7 @@
 //! What a command does: ask the daemon, which it starts if there is none, and tell the
 //! user. The only place that starts programs.
 
+use crate::log::log;
 use crate::socket::{Session, VERSION};
 use rustix::process::getpgrp;
 use rustix::termios::tcgetpgrp;
@@ -29,7 +30,8 @@ pub fn run(request: &Request) -> Result<(), Failure> {
         report("the background process is another version, run: znip quit");
     }
     if let Some(saved) = reply.result?.saved {
-        println!("{saved}");
+        // The capture is saved, whether or not somebody reads this.
+        let _ = writeln!(std::io::stdout(), "{saved}");
     }
     Ok(())
 }
@@ -132,7 +134,7 @@ fn spawn(session: &Session) -> Result<Child, String> {
 
 /// Tells the user what went wrong, with a notification if a hotkey started the command.
 pub fn report(error: &str) {
-    eprintln!("znip: {error}");
+    log(error);
     // A hotkey's command can have a terminal too, the one that the session was started
     // from. But it is not in the foreground there.
     let stderr = std::io::stderr();

@@ -2,6 +2,7 @@
 //! need the focus.
 
 use crate::daemon::App;
+use crate::log::log;
 use crate::wayland::Wayland;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
@@ -11,6 +12,7 @@ use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use wayland_client::backend::ObjectData;
 use wayland_client::{Connection, QueueHandle};
@@ -35,9 +37,39 @@ const LIMIT: Duration = Duration::from_secs(60);
 /// How many programs may paste at once. Any more get nothing, or one that never reads
 /// could use up all files and threads.
 const MAX_PASTES: usize = 16;
+/// How many may begin in a second, or one that hangs up at once could keep znip busy.
+const MAX_PER_SECOND: u32 = 100;
+/// How many failures are worth a line in the log, which other errors need too.
+const MAX_FAILURES: u32 = 50;
 
 /// Marks the Wayland objects of this file, so that their events come here.
 pub struct Clipboard;
+
+/// The programs that paste.
+#[derive(Default)]
+pub struct Pastes {
+    /// Each thread has a copy. It has the number of those that failed.
+    running: Arc<AtomicU32>,
+    /// When the last second began, and how many have begun in it.
+    second: Option<Instant>,
+    begun: u32,
+}
+
+impl Pastes {
+    /// Nothing if there are too many. Otherwise it counts until that is dropped.
+    fn begin(&mut self, now: Instant) -> Option<Arc<AtomicU32>> {
+        let is_over = |second| now.saturating_duration_since(second) >= Duration::from_secs(1);
+        if self.second.is_none_or(is_over) {
+            (self.second, self.begun) = (Some(now), 0);
+        }
+        // One is this one.
+        if self.begun >= MAX_PER_SECOND || Arc::strong_count(&self.running) > MAX_PASTES {
+            return None;
+        }
+        self.begun += 1;
+        Some(self.running.clone())
+    }
+}
 
 /// A picture that was copied. The open file keeps it after its card and even its name
 /// are gone, until something else is copied.
@@ -70,21 +102,20 @@ impl Dispatch2<ExtDataControlSourceV1, App> for Copied {
     ) {
         match event {
             source::Event::Send { mime_type, fd } if mime_type == PNG => {
-                // One is the daemon's own.
-                if Arc::strong_count(&app.wayland.pastes) > MAX_PASTES {
+                let Some(counted) = app.wayland.pastes.begin(Instant::now()) else {
                     return;
-                }
-                let counted = app.wayland.pastes.clone();
+                };
                 let picture = self.0.clone();
                 // Not one of the daemon's tasks, since quitting does not wait for it.
                 let thread = std::thread::Builder::new().spawn(move || {
-                    let _counted = counted;
-                    if let Err(error) = send(&picture, &fd, PATIENCE, LIMIT) {
-                        eprintln!("znip: cannot paste into a program: {error}");
+                    if let Err(error) = send(&picture, &fd, PATIENCE, LIMIT)
+                        && counted.fetch_add(1, Ordering::Relaxed) < MAX_FAILURES
+                    {
+                        log(&format!("cannot paste into a program: {error}"));
                     }
                 });
                 if let Err(error) = thread {
-                    eprintln!("znip: cannot start a worker: {error}");
+                    log(&format!("cannot start a worker: {error}"));
                 }
             }
             // Something else was copied.
@@ -204,6 +235,22 @@ mod tests {
         // As when its card is closed.
         std::fs::remove_file(path).unwrap();
         (file, bytes)
+    }
+
+    #[test]
+    fn only_so_many_can_paste() {
+        let (mut pastes, start) = (Pastes::default(), Instant::now());
+        let running: Vec<_> = (0..20).filter_map(|_| pastes.begin(start)).collect();
+        assert_eq!(running.len(), MAX_PASTES);
+        drop(running);
+        let mut count = |after| {
+            let now = start + Duration::from_millis(after);
+            (0..1000).filter(|_| pastes.begin(now).is_some()).count()
+        };
+        assert_eq!(count(999), 84);
+        assert_eq!(count(1000), 100);
+        assert_eq!(count(1500), 0);
+        assert_eq!(count(9000), 100);
     }
 
     #[test]

@@ -157,7 +157,8 @@ its own. Requests and replies are one line of JSON.
   two seconds. A lock file makes sure that only one runs. If two commands start one
   each, the second daemon exits and both commands reach the first. If that one was just
   ending, the command starts another. What a daemon says on its way down goes to a log
-  file beside the socket, and the command shows the last line of it.
+  file beside the socket, and the command shows the last line of it. That file has at most
+  256 KiB, and an error that repeats itself is in it once.
 - **End:** it exits after `znip quit` or when the compositor does. It finishes writing
   waiting captures and saved files first, and removes the socket before it lets go of
   the lock, so that it never removes the socket of the next one. `znip quit` returns
@@ -198,7 +199,7 @@ After a restart of the daemon the clipboard is empty, unless a clipboard manager
 cliphist has it.
 
 A worker writes to each program that pastes, and gives up if one stops reading for five
-seconds or takes over a minute. At most 16 are served at once, and others get nothing
+seconds or takes over a minute. At most 16 are served at once and 100 in a second, and others get nothing
 meanwhile, because nobody can tell who asks. Copying happens once the PNG is ready, a moment after the click, so nobody has
 to wait for it, and what was copied before stays if it fails. Each copy makes a new
 source, because the protocol does not let one be used twice. smithay-client-toolkit does

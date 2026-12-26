@@ -15,11 +15,22 @@ can include passwords and private messages.
 | Overwriting a file | Create new files only, and add a number if the name is taken | #7 |
 | Running code from an app id | znip never runs a shell. It starts only itself and `notify-send`, with `--` before the message. Notifications can have markup, so `&` and `<` are escaped in them | #2, #5 |
 | Copying something private by accident | Nothing goes to the clipboard unless the user asks or sets it. A clipboard manager may then keep it on disk | #10 |
-| Oversized, slow or damaged input | Limits on the size of messages, config and pictures, and on how much waiting captures take up together. Checked arithmetic for sizes. At most five waiting requests. Time limits for zbspwm, for the compositor, for reading a request, and for programs that paste, of which at most 16 are served at once. The daemon may open as many files as the system lets it, since each paste sends one. Where that is under some thousands, a program that pastes without end can still end the daemon. Waiting captures survive that | #4, #5, #10, #11 |
+| Oversized, slow or damaged input | Limits on the size of messages, config, pictures and the log, and on how much waiting captures take up together. Checked arithmetic for sizes. At most five waiting requests. Time limits for zbspwm, for the compositor, for reading a request, and for programs that paste, of which at most 16 are served at once and 100 in a second. The daemon may open as many files as the system lets it, since each paste sends one. A program that pastes without end can still end the daemon where that is under some thousands, or if it is faster than the daemon, since the compositor then drops the connection. Waiting captures survive that | #4, #5, #10, #11 |
 | Memory errors | No `unsafe`. An exception needs an `allow` with a reason and a safety comment | #2 |
 | Vulnerable or malicious dependencies | Few of them, locked, from crates.io only, and checked against published advisories | #2 |
 
 znip uses no network.
+
+## What to know about your captures
+
+- Close and `znip clear` delete the file. If the capture was copied, it stays in the
+  clipboard until something else is copied.
+- The cards are small pictures of the captures, on top of everything. Whoever sees the
+  screen sees them, also when it is shared or captured by another program.
+- Without `cards.timeout` a waiting capture stays until it is closed or you log out. It is in
+  memory, which the system may swap to disk.
+- Only you can read a saved capture, but the folder that znip makes for them has the usual
+  access, so others may be able to see the names.
 
 ## What we do not defend against
 

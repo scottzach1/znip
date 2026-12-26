@@ -1,6 +1,6 @@
 //! The connection to the compositor: what it offers, its monitors, and the windows.
 
-use crate::clipboard::Clipboard;
+use crate::clipboard::{Clipboard, Pastes};
 use crate::daemon::App;
 use crate::select_view::Keys;
 use crate::socket::Session;
@@ -20,7 +20,6 @@ use smithay_client_toolkit::shell::wlr_layer::{
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
 use wayland_client::globals::{BindError, GlobalList, registry_queue_init};
 use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_output::{Transform, WlOutput};
@@ -60,8 +59,7 @@ pub struct Wayland {
     pub seats: SeatState,
     pub clipboard: Option<ExtDataControlManagerV1>,
     pub clipboard_device: Option<ExtDataControlDeviceV1>,
-    /// Each program that pastes has a copy.
-    pub pastes: Arc<()>,
+    pub pastes: Pastes,
     pointer: Option<Pointer>,
     registry: RegistryState,
     outputs: OutputState,
@@ -101,7 +99,7 @@ impl Wayland {
             seats: SeatState::new(globals, &queue),
             clipboard: globals.bind(&queue, 1..=1, Clipboard).ok(),
             clipboard_device: None,
-            pastes: Arc::new(()),
+            pastes: Pastes::default(),
             pointer: None,
             registry: RegistryState::new(globals),
             outputs: OutputState::new(globals, &queue),

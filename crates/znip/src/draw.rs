@@ -23,7 +23,8 @@ pub fn cards(
     size: Size,
     scale: u32,
 ) -> Option<Pixmap> {
-    let mut target = Pixmap::new(size.width * scale, size.height * scale)?;
+    let side = |length: u32| length.checked_mul(scale);
+    let mut target = Pixmap::new(side(size.width)?, side(size.height)?)?;
     let zoom = Transform::from_scale(scale as f32, scale as f32);
     // The one that is furthest behind comes first.
     for edge in scene.more.iter().rev() {

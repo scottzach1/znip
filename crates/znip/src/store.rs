@@ -1,5 +1,6 @@
 //! The files that znip writes.
 
+use crate::log::log;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -46,7 +47,7 @@ impl Folder {
                 _ => false,
             };
             if is_unfinished && let Err(error) = fs::remove_file(path) {
-                eprintln!("znip: cannot clean up the waiting folder: {error}");
+                log(&format!("cannot clean up the waiting folder: {error}"));
             }
         }
         Ok(folder)
@@ -123,7 +124,7 @@ impl Folder {
         for path in [self.picture(id), self.about(id)] {
             match fs::remove_file(path) {
                 Err(error) if error.kind() != ErrorKind::NotFound => {
-                    eprintln!("znip: cannot delete a capture: {error}");
+                    log(&format!("cannot delete a capture: {error}"));
                 }
                 _ => {}
             }

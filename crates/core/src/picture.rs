@@ -155,7 +155,7 @@ impl Picture {
                 height: part.height.unsigned_abs(),
             },
             rgb: rows
-                .flat_map(|row| &row[from..from + len])
+                .flat_map(|row| row.get(from..from + len).unwrap_or_default())
                 .copied()
                 .collect(),
         }
@@ -164,6 +164,9 @@ impl Picture {
     /// Scales down to `size`, where each pixel is the average of those it stands for.
     /// Sides that are not smaller stay as they are.
     pub fn shrink(&self, size: Size) -> Self {
+        if self.rgb.is_empty() {
+            return self.clone();
+        }
         let sides = |from: u32, to: u32| (from as usize, to.clamp(1, from.max(1)) as usize);
         let (from_width, width) = sides(self.size.width, size.width);
         let (from_height, height) = sides(self.size.height, size.height);
@@ -212,6 +215,34 @@ mod tests {
 
     fn size(width: u32, height: u32) -> Size {
         Size { width, height }
+    }
+
+    #[test]
+    fn what_is_outside_of_a_picture_is_empty() {
+        let rgb = vec![7; 4 * 3 * 3];
+        let picture = Picture {
+            size: size(4, 3),
+            rgb,
+        };
+        let part = |x, y, width, height| {
+            let rect = Rect {
+                x,
+                y,
+                width,
+                height,
+            };
+            picture.crop(rect)
+        };
+        for part in [
+            part(9, 0, 2, 2),
+            part(0, 9, 2, 2),
+            part(i32::MAX, 1, 9, 9),
+            part(1, 1, 0, 2),
+        ] {
+            assert!(part.rgb.is_empty());
+            assert!(part.shrink(size(2, 2)).rgb.is_empty());
+        }
+        assert_eq!(part(-1, -1, 3, 3).size, size(2, 2));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Work that takes too long for the event loop. Each piece has its own thread, and
 //! there are only ever a few.
 
+use crate::log::log;
 use calloop::channel::Sender;
 
 /// What a worker sends back.
@@ -25,7 +26,7 @@ pub fn start<T: Send + 'static>(
     let thread = std::thread::Builder::new().spawn(move || guard.run(work));
     if let Err(error) = thread {
         // Dropping the guard has told the event loop.
-        eprintln!("znip: cannot start a worker: {error}");
+        log(&format!("cannot start a worker: {error}"));
     }
 }
 

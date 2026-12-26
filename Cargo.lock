@@ -588,6 +588,7 @@ checksum = "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
 dependencies = [
  "cc",
  "downcast-rs",
+ "log",
  "rustix",
  "smallvec",
  "wayland-sys",
@@ -600,6 +601,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3c36a0f861ad76d0901f2800b46321410d9f73f2ea88aac0650d86c32688073"
 dependencies = [
  "bitflags",
+ "log",
  "rustix",
  "wayland-backend",
  "wayland-scanner",
@@ -770,6 +772,7 @@ dependencies = [
  "serde_json",
  "smithay-client-toolkit",
  "tiny-skia",
+ "wayland-backend",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",

@@ -124,11 +124,24 @@ fn the_daemon_ends_with_the_compositor() {
     sway.stop();
     wait_for("the end of the daemon", || sway.daemons() == 0);
     assert!(!sway.socket().exists());
+    assert!(sway.log().contains("lost the compositor"));
     sway.znip("clear").fails(1, "cannot reach the compositor");
     // For the hotkeys, which have no terminal.
     wait_for("notification", || {
         sway.notifications().contains("cannot reach the compositor")
     });
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn the_daemon_does_not_need_its_log() {
+    let mut sway = Sway::start();
+    sway.fill_log();
+    sway.znip("clear").succeeds();
+    sway.stop();
+    wait_for("the end of the daemon", || sway.daemons() == 0);
+    // It would still be there after a crash.
+    assert!(!sway.socket().exists());
 }
 
 #[test]

@@ -192,9 +192,9 @@ impl Sway {
     }
 
     /// Asks for what was copied so many times, without ever reading it.
-    pub fn start_greedy(&mut self, count: usize) {
+    pub fn start_greedy(&mut self, options: &str) {
         let mut helper = self.helper("greedy");
-        let helper = helper.arg(count.to_string()).stdin(Stdio::piped());
+        let helper = helper.args(options.split(' ')).stdin(Stdio::piped());
         let mut greedy = helper.stdout(Stdio::piped()).spawn().unwrap();
         let mut done = [0; 5];
         greedy
@@ -400,6 +400,26 @@ impl Sway {
         tasks.map(|tasks| tasks.unwrap().count()).sum()
     }
 
+    /// How long the daemon has kept a processor busy, in hundredths of a second.
+    pub fn work(&self) -> u32 {
+        let ids = self.daemon_ids();
+        let work = ids.iter().map(|id| {
+            let line = fs::read_to_string(format!("/proc/{id}/stat")).unwrap();
+            // The name before them could have spaces.
+            let (_, numbers) = line.rsplit_once(')').unwrap();
+            let numbers = numbers.split_whitespace().skip(11).take(2);
+            numbers.map(|n| n.parse::<u32>().unwrap()).sum::<u32>()
+        });
+        work.sum()
+    }
+
+    /// Lets no daemon that starts from now on write to its log.
+    pub fn fill_log(&self) {
+        let log = self.dir.join(format!("znip-{DISPLAY}.log"));
+        let _ = fs::remove_file(&log);
+        std::os::unix::fs::symlink("/dev/full", log).unwrap();
+    }
+
     /// How many files the daemon may open, until it is changed again.
     pub fn limit_files(&self, count: usize) {
         for id in self.daemon_ids() {
@@ -447,8 +467,12 @@ impl Drop for Sway {
         // Daemons end by themselves then, but after a failure one may hang.
         if std::thread::panicking() {
             for log in ["sway.log", &format!("znip-{DISPLAY}.log"), "notified"] {
-                let text = fs::read_to_string(self.dir.join(log));
-                eprintln!("{log}:\n{}", text.unwrap_or_default());
+                let log = self.dir.join(log);
+                // One of `fill_log` has no end.
+                if log.metadata().is_ok_and(|found| found.is_file()) {
+                    let text = fs::read_to_string(&log).unwrap_or_default();
+                    eprintln!("{}:\n{text}", log.display());
+                }
             }
             self.daemon_ids().iter().for_each(|id| {
                 let _ = Command::new("kill").args(["-KILL", id]).status();
