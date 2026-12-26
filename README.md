@@ -6,7 +6,8 @@ save them, like CleanShot on macOS. You start it from a hotkey.
 ## Status
 
 Nothing works yet. The plan is in [docs/scope.md](docs/scope.md),
-[docs/architecture.md](docs/architecture.md) and [docs/security.md](docs/security.md).
+[docs/architecture.md](docs/architecture.md),
+[docs/code-layout.md](docs/code-layout.md) and [docs/security.md](docs/security.md).
 
 ## Licence
 

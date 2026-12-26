@@ -1,0 +1,152 @@
+# Code layout
+
+**Status:** agreed in #1. [Architecture](architecture.md) says what the parts do and why.
+This says where the code goes, what passes between the parts, and the order of work.
+
+## Files
+
+```
+crates/core/src/          no Wayland, sockets, files, processes or clock
+  config.rs               Config, and reading it from TOML
+  name.rs                 the file name for an app id and a time
+  geometry.rs             Point, Size, Rect, and logical to buffer pixels
+  picture.rs              Picture: from a frame, turn, crop, thumbnail
+  message.rs              Request and Reply, one line of JSON each
+  cards.rs                Cards: which exist, their states, places and buttons,
+                          and on which monitors they may be seen
+  selection.rs            Selection: from pointer events to a rectangle
+  bspwm.rs                questions for zbspwm, and reading its answers
+  waiting.rs              what is kept about a waiting capture, and the 500 MB
+
+crates/znip/src/
+  main.rs                 picks the command or the daemon
+  cli.rs                  arguments, exit codes
+  client.rs               reaching or starting the daemon, notify-send
+  daemon.rs               App, the event loop, and jobs
+  socket.rs               lock, listener, reading requests, sending replies
+  wayland.rs              globals, monitors, and the traits of the toolkit
+  capture.rs              frames of monitors or a window
+  card_view.rs            the surface with the cards
+  select_view.rs          the surfaces for selecting and picking
+  draw.rs                 icons, buttons, rounded pictures
+  clipboard.rs            sources, and answering programs that paste
+  desktop.rs              asks zbspwm, on a worker
+  store.rs                waiting captures and saved files
+  work.rs                 worker threads, and their way back to the event loop
+
+crates/znip/examples/     helpers for the headless test: a window of one colour,
+                          a pointer, a program that pastes, a stand-in for zbspwm
+```
+
+## Types that hold it together
+
+```rust
+// core::message
+enum Request { Capture(Capture), Clear, Quit }
+struct Capture { target: Target, copy: bool, save: bool }
+enum Target { Screen { output: Option<String> }, Window, Pick, Region }
+struct Reply { version: String, result: Result<Done, Failure> }
+enum Failure { Failed(String), Config(String), Cancelled }   // exit codes 1, 2, 3
+
+// core::picture. Always the right way up, 3 bytes per pixel.
+struct Picture { size: Size, rgb: Vec<u8> }
+
+// core::cards
+struct Card { id: CardId, state: CardState, hidden: bool, thumbnail: Size, output: String }
+enum CardState {
+    Making { then: Vec<Action> },   // the PNG is not in the waiting folder yet
+    Waiting,
+    Saving,                         // the copy in the user's folder is not finished
+}
+enum Action { Copy, Save, Close }
+enum Effect { Copy(CardId), Save(CardId), Discard(CardId), Reply(CardId, Result<Done, Failure>), Redraw }
+```
+
+`Cards` takes clicks, results of workers and the time, and answers with effects and the
+next moment when a card times out. What may be deleted, and when, is decided only there,
+so that rule 3 of the [scope](scope.md#principles) can be tested without a compositor:
+
+- `Discard` follows only from Close, `znip clear`, a timeout, or a Save or Copy that has
+  succeeded. If one fails, the card comes back.
+- `hidden` is for `close_after_use`: the card is gone at once, but exists until then.
+- A card does not time out while something is still to be done with it.
+- A card whose monitor is gone shows on another one, or waits until there is one.
+
+## One capture
+
+```
+ Request
+    |
+ Asking      worker asks zbspwm for the window or monitor
+    |        (only for a window, or for a screen if there are several and no --output)
+ Capturing   session, buffer and frame; of every monitor for a region
+    |
+ Selecting   frozen picture, pointer                     (region only)
+    |
+ worker: turn, crop, thumbnail -> a card, in state Making
+```
+
+Here the job ends, and the card owns the rest: a worker makes the PNG, and the command
+gets its reply once that is in the waiting folder and, with `--copy` or `--save`, that is
+done too. `--pick` selects before it captures: Asking, Selecting, Capturing.
+
+Only one job runs at a time. Up to five more wait their turn, and any after that are
+refused. While the user selects, all are.
+
+Each step is a variant of `enum Step` with the data that it needs, so that a buffer or
+surface cannot outlive its step. Every step but Selecting has five seconds. These all
+end in one function that drops the step and replies:
+
+- the time is up, for example because the monitor sleeps
+- a session stops, a frame fails, or a surface is closed because its monitor is gone
+- a worker fails or panics
+
+If the command has gone away meanwhile, the capture goes on without a reply.
+
+**No step shows or hides cards itself.** After every change, `core` answers from the
+step whether cards may be seen: not while capturing a monitor, and not while selecting.
+So no failure can leave them hidden, and nothing that happens meanwhile, such as a
+timeout, can put them into the picture.
+
+## Threads
+
+The event loop owns everything from Wayland. Workers get owned data, such as a
+`Picture` or a file descriptor, and send back a `Finished` value through a calloop
+channel. There are no locks and no shared state. Each piece of work has its own thread,
+because there are never more than a few. Each has a guard that sends
+`Finished::Died` when it is dropped without a result, so that a panic is a failure like
+any other.
+
+`znip quit` and the end of the compositor do this:
+
+1. Take no more requests, and end the current job and the waiting ones with a reply.
+2. Go on with the results of workers until no file is being written, including a save
+   that was waiting for its PNG. Programs that paste are not waited for.
+3. Remove the socket, let go of the lock, reply to `znip quit`, and end.
+
+## Errors
+
+Functions return `Result<_, String>` with a message for the user, as in zbspwm. Nothing
+in the program needs to tell errors apart, except the three kinds in `Failure`. A lost
+compositor is the one error that ends the daemon. Trouble with a client only ends its
+connection.
+
+## Order of work
+
+Each line is a pull request. They are reviewed and merged one after the other.
+
+| Pull request | Issues | Works afterwards |
+|---|---|---|
+| Checks, rules and CI | #2 | `dev/check.sh` |
+| Config, file names, messages, zbspwm's answers | #4, #7 | Tests only |
+| Daemon and commands: start, lock, quit, versions | #5 | `znip quit`, and starting two at once |
+| Capturing and saving, with the headless tests | #3, #4, #6, #7, #8 | `znip screen` and `znip window` save a file |
+| Waiting folder and cards, with Close and `znip clear` | #9, #11 | Captures wait in the corner |
+| Copy and Save | #10 | The main feature |
+| After a restart: cards come back, damaged files | #11 | Surviving a crash |
+| Region | #12 | `znip region` |
+| Scales, rotation, several monitors | #14 | |
+| Picking | #13 | `znip window --pick`, once zbspwm can answer |
+| Security review of everything | #15 | Ready for daily use |
+| Dragging | #17 | |
+| Sway, Hyprland | #18, #19 | |

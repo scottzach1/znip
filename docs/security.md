@@ -1,6 +1,6 @@
 # Security
 
-**Status:** proposed in #1. Nothing here is implemented yet.
+**Status:** agreed in #1. Nothing here is implemented yet.
 
 znip runs as the logged-in user and handles pictures of whatever is on screen, which
 can include passwords and private messages.
@@ -15,7 +15,7 @@ can include passwords and private messages.
 | Overwriting a file | Create new files only, and add a number if the name is taken | #7 |
 | Running code from an app id | znip never runs a shell. It starts only itself and `notify-send`, with `--` before the message. Messages contain no app ids, paths or replies from other programs, because notifications can have markup | #2, #5 |
 | Copying something private by accident | Nothing goes to the clipboard unless the user asks or sets it. A clipboard manager may then keep it on disk | #10 |
-| Oversized, slow or damaged input | Limits on the size of messages, config and pictures, and on the number of waiting captures that are loaded. Checked arithmetic for sizes. Time limits for zbspwm, for commands, and for programs that paste | #4, #5, #10, #11 |
+| Oversized, slow or damaged input | Limits on the size of messages, config and pictures, and on the number of waiting captures that are loaded. Checked arithmetic for sizes. At most five waiting requests. Time limits for zbspwm, for the compositor, for reading a request, and for programs that paste | #4, #5, #10, #11 |
 | Memory errors | No `unsafe`. An exception needs an `allow` with a reason and a safety comment | #2 |
 | Vulnerable or malicious dependencies | Few of them, locked, from crates.io only, and checked against published advisories | #2 |
 

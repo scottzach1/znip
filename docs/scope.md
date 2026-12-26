@@ -1,6 +1,6 @@
 # Scope
 
-**Status:** proposed. The decisions to confirm are at the end.
+**Status:** agreed. The decisions behind it are at the end.
 
 ## Goal
 
@@ -101,7 +101,7 @@ close_after_use = true    # after Copy or Save
 
 ## Decisions
 
-Proposed on 2026-12-27. Merging the pull request for #1 agrees to them.
+Agreed on 2026-12-27 in #1.
 
 1. **Compositors:** river first, then Sway and Hyprland. No GNOME or KDE.
 2. **`znip window` takes the focused window,** because that is the quickest from a

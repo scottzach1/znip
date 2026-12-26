@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** proposed in #1. Details may change as M1 tests the assumptions.
+**Status:** agreed in #1. Details may change as M1 tests the assumptions.
 
 ## Shape
 
@@ -27,15 +27,7 @@ it is pasted.
 | `core` | Config, file names, the card stack, selection and cropping, messages, zbspwm's replies | Wayland, sockets, files, processes, the clock |
 | `znip` | Everything below, in one program | Decisions that could be tested in `core` |
 
-| Module of `znip` | Does |
-|---|---|
-| `cli` | Arguments, starting the daemon, exit codes, telling the user about a failure |
-| `daemon` | Event loop, socket, what follows from what |
-| `capture` | Pixels of a monitor or window |
-| `overlay` | Cards and the selection screen |
-| `clipboard` | Offering a capture |
-| `desktop` | Which window and monitor have the focus, and where windows are |
-| `store` | Waiting captures and saved files |
+[Code layout](code-layout.md) has the files, types and steps.
 
 ## Rules
 
@@ -71,17 +63,11 @@ Each frame needs `damage_buffer` for the whole buffer before `capture`. The fram
 `transform` says how a rotated monitor has to be turned.
 
 **Staying out of the picture.** Cards would appear in a capture of the monitor, but
-not in one of a window. Before capturing a monitor, znip:
-
-1. makes its surface on that monitor fully transparent and unable to take clicks. The
-   buffer is an ordinary one, as wlroots never reports a single-pixel buffer as shown
-2. waits until `wp_presentation` says that this was shown or dropped, for at most 100 ms
-3. captures, and shows the cards again once the frame has arrived. For a region they
-   stay away until the selection ends
-
-If the time runs out, znip captures anyway, because a capture with a card in it is
-better than none. wlroots may not need step 2 at all, which would save a frame or two.
-#8 compares both before the cards are built.
+not in one of a window. So znip first makes its surfaces fully transparent, and asks for
+the frame over the same connection. wlroots draws a new frame for a capture, and the
+change has arrived by then, so there is no need to wait for it to be on screen. In #8,
+2,000 captures in headless river and 300 on the RTX 3080 never had the surface in them.
+A compositor that does not use wlroots has to be checked again.
 
 ## After a capture
 
@@ -94,8 +80,8 @@ better than none. wlroots may not need step 2 at all, which would save a frame o
 | Free the raw pixels, 22 MB for the 5120×1440 monitor | |
 
 Copy and Save can be clicked before the PNG is ready, and happen once it is, even if
-the card is already gone because of `close_after_use`. Only Close and `znip clear` stop
-the worker and remove what it wrote, which counts as success.
+the card is already gone because of `close_after_use`. Only Close and `znip clear` make
+znip drop the result, which counts as success.
 Only the thumbnail and the compressed file remain.
 
 ## Overlay
@@ -158,7 +144,8 @@ its own. Requests and replies are one line of JSON.
 - **Update:** replies have the version of the daemon. If it is not the same, the command
   works but says to run `znip quit`.
 
-A second capture during a selection cancels nothing. It fails with a message.
+Reading a request and writing a reply have two seconds each. Waiting for the user has no
+limit. A second capture during a selection fails with a message.
 
 When a command without a terminal fails, it shows the reason with `notify-send`, if
 that is installed.
@@ -172,9 +159,11 @@ those that it finds, and removes unfinished files.
 
 Files are written under a temporary name and renamed. They may take up 500 MB, because
 other programs need that folder too, and it is a tenth of the memory at most. Beyond
-that a capture fails with a message, and nothing older is removed.
+that a new capture is refused before it starts, and nothing older is removed.
 
-Saving copies the file, since `~/Pictures` is on another file system.
+Saving copies the file, since `~/Pictures` is on another file system. The new file gets
+its final name at once, which fails if the name is taken, and is removed again if the
+copy fails. The waiting one stays until the copy is complete.
 
 ## Clipboard
 
@@ -184,8 +173,8 @@ After a restart of the daemon the clipboard is empty, unless a clipboard manager
 as cliphist has it.
 
 A worker writes to each program that pastes, and gives up if one stops reading for five
-seconds. If a PNG cannot be made, every program that waits for it gets an empty answer
-instead of none. Each copy makes a new source, because the protocol does not let one
+seconds. Copying happens once the PNG is ready, a moment after the click, so nobody has
+to wait for it, and what was copied before stays if it fails. Each copy makes a new source, because the protocol does not let one
 be used twice. smithay-client-toolkit does not cover this protocol, so znip uses it directly.
 
 ## Dependencies
@@ -220,8 +209,8 @@ Checked on 2026-12-27 on the RTX 3080 with river 0.5.2 and wlroots 0.20.3.
 |---|---|
 | river offers every protocol named here | Listed the globals of the running session |
 | Windows can be captured, also hidden ones | grim 1.5.0 with `-T`, on three of six windows |
-| The other three failed from grim's row size | Compared the traffic with the source of wlroots and grim. Not yet captured with the right one |
-| A capture of the 5120×1440 monitor takes 50 to 64 ms | grim, which also writes 22 MB in that time |
+| The other three failed from grim's row size | Compared the traffic with the source of wlroots and grim. With rows of width × 3, windows 1055, 1271 and 3830 pixels wide work |
+| A capture of the 5120×1440 monitor takes 24 ms | The program from #8, with hiding a surface |
 | PNG adds about 125 ms with the fastest compression in grim | The same, with `-l 1` |
 | zbspwm's identifier is the one for capturing | Compared both lists |
 
@@ -229,7 +218,7 @@ Checked on 2026-12-27 on the RTX 3080 with river 0.5.2 and wlroots 0.20.3.
 
 | Risk | Response |
 |---|---|
-| Cards appear in captures, or hiding them is slow | #8 tries it first. Otherwise hide the cards for a fixed number of frames |
+| Cards appear in captures after an update of wlroots | The headless test looks for them |
 | Trouble with NVIDIA | Real session test in M1 |
 | The capture protocol is still in staging and could change | Only `capture` uses it. Changes that break it get a new name |
 | zbspwm changes its replies | The river test uses the real one |

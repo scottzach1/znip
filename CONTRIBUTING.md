@@ -46,11 +46,11 @@ Refs #3
 |---|---|
 | `core` | Everything in the core crate |
 | `capture` | Reading pixels from the compositor |
-| `overlay` | Cards and the selection screen |
+| `overlay` | Cards, the selection screen, and drawing them |
 | `clipboard` | Offering captures to other programs |
 | `desktop` | Asking the window manager about windows |
 | `store` | Waiting captures and saved files |
-| `cli` | Commands and the background process |
+| `cli` | Commands, the background process, its socket and workers |
 | `dev` | Development scripts and hooks |
 | `deps` | Dependency updates |
 
