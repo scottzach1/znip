@@ -1,21 +1,47 @@
-# znip
+<h1 align="center">
+  <img src="docs/media/banner.webp" alt="znip: screenshots for Wayland that wait in the corner">
+</h1>
 
-Screenshots for Wayland that wait in the corner of the screen until you copy or
-save them, like CleanShot on macOS. You start it from a hotkey.
+Take a screenshot with a hotkey, and it waits as a card in the corner of your screen.
+Drag it into a chat, copy it, draw on it, or save it, whenever you are ready. Like
+CleanShot on macOS, but for Wayland, and written in Rust.
+
+<img src="docs/media/drag.webp" width="720" alt="A chart in a report is selected with crosshairs. It appears as a card in the bottom left corner, is dragged into a chat window next to the report, and arrives there as a picture.">
+
+## What it does
+
+**Click a window, or drag over a part of the screen.** One hotkey does both. Captures
+stack up in the corner, and stay until you copy, save or close them.
+
+<img src="docs/media/copy.webp" width="720" alt="Two windows are clicked one after the other, and wait as two cards on top of each other. The copy button of one card is clicked, and the picture is pasted into a chat.">
+
+**Point, write, and hide what others should not see.** The pencil on a card opens a small
+editor, and Done puts the result back into the card.
+
+<img src="docs/media/edit.webp" width="720" alt="The pencil on a card opens the editor. An arrow is drawn to the highest bar of a chart, the words best week are written next to it, and two email addresses are covered in black. The card then shows the result.">
 
 ## Status
 
-Works, and has just come into daily use. Several monitors, scales and turned
-monitors are tested automatically, but not yet on real ones. It is made for
-[river](https://codeberg.org/river/river) with
-[zbspwm](https://github.com/scottzach1/zbspwm).
+Works, and has just come into daily use, on one machine. Several monitors, scales and
+turned monitors are tested automatically, but not yet on real ones.
+
+It is made for [river](https://codeberg.org/river/river) with the window manager
+[zbspwm](https://github.com/scottzach1/zbspwm). What works depends on yours:
+
+| | Screen, or a part of it | Windows |
+|---|---|---|
+| river with zbspwm | Yes | Yes |
+| Sway | Yes, and tested automatically. With several monitors, `znip screen` needs `--output` | Not yet |
+| Others with `ext-image-copy-capture-v1` and `wlr-layer-shell`, such as Hyprland | Should, but not tried | Not yet |
+| GNOME, KDE | No | No |
 
 ## Installing it
 
-You need Rust, river 0.5.2 or later, a current zbspwm, and `notify-send` with a
-notification daemon to see errors from a hotkey.
+You need Rust, a compositor from above (river 0.5.2 or later, with a current zbspwm), and
+`notify-send` with a notification daemon to see errors from a hotkey.
 
 ```sh
+git clone https://github.com/scottzach1/znip && cd znip
 cargo build --release --locked
 install -Dt ~/.local/bin target/release/znip target/release/znip-edit
 ```
@@ -25,8 +51,8 @@ Waiting cards come back, but a copied picture is gone unless a clipboard manager
 
 ## Using it
 
-Start it from your `sxhkdrc`, which zbspwm reads from `~/.config/sxhkd/` unless you
-chose another with `--sxhkdrc`. For example:
+Bind the commands to hotkeys. With zbspwm that is in your `sxhkdrc`, which it reads from
+`~/.config/sxhkd/` unless you chose another with `--sxhkdrc`. For example:
 
 ```sh
 # Click a window, or drag over a part of the screen. Going nearly around a window
@@ -63,7 +89,7 @@ float, add this to your `bspwmrc`:
 bspc rule -a znip-edit state=floating center=on
 ```
 
-`--copy` and `--save` do that at once, without a click. [docs/scope.md](docs/scope.md)
+With `--copy` or `--save` a capture is copied or saved at once, without a click. [docs/scope.md](docs/scope.md)
 has every command.
 
 ## Settings

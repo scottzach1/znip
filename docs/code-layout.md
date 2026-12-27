@@ -53,6 +53,8 @@ crates/png/src/           PNG files, for the daemon and the editor
 crates/znip/tests/session/  runs znip in a headless Sway, with a stand-in for zbspwm
 crates/znip/examples/     helpers for that: a window with known colours, a mouse, and a
                           program that pastes without end
+
+dev/demo/                 records the animations of the README, and draws its banner
 ```
 
 ## Types that hold it together

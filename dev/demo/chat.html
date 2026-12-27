@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>Chat</title>
+<style>*{box-sizing:border-box;margin:0}body{font:14px "Adwaita Sans",Inter,sans-serif;background:#fff;color:#1d2433;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+header{padding:13px 18px;border-bottom:1px solid #eceef3;font-weight:700;display:flex;align-items:center;gap:10px}
+.face{width:28px;height:28px;border-radius:50%;background:#ffb38f;color:#7a2f12;display:grid;place-items:center;font-size:13px;font-weight:700}
+main{flex:1;padding:14px 18px;display:flex;flex-direction:column;gap:8px;justify-content:flex-end;overflow:hidden}
+main div{max-width:82%;padding:8px 13px;border-radius:15px;background:#eef1f6;align-self:flex-start}main .me{align-self:flex-end;background:#3f6fe0;color:#fff}
+main .pic{flex-shrink:0;padding:0;background:none;border-radius:12px;overflow:hidden;border:1px solid #dfe3ea}main img{display:block;max-width:330px;max-height:190px}
+footer{margin:0 14px 14px;padding:11px 15px;border:1px solid #dfe3ea;border-radius:12px;color:#98a0b0}
+body.over footer{border-color:#3f6fe0;background:#eef3ff;color:#3f6fe0}</style>
+<header><span class="face">S</span>Sam</header>
+<main id="m"><div>Hey! Back from the island</div><div class="me">Welcome back! Good trip?</div><div>Lovely, and the boat was packed</div><div>How did the ferries do this summer?</div><div class="me">Really well! One second</div></main><footer id="f">Message Sam</footer>
+<script>
+const add=b=>{const d=document.createElement('div'),i=new Image;d.className='me pic';i.src=URL.createObjectURL(b);d.append(i);m.append(d)};
+addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';document.body.className='over';f.textContent='Drop to send'});
+const rest=()=>{document.body.className='';f.textContent='Message Sam'};addEventListener('dragleave',rest);
+addEventListener('drop',e=>{e.preventDefault();rest();[...e.dataTransfer.files].forEach(add)});
+addEventListener('paste',e=>[...e.clipboardData.files].forEach(add));
+</script>

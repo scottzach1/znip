@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>Harbour ferries</title>
+<style>
+*{box-sizing:border-box;margin:0}body{font:14px "Adwaita Sans",Inter,sans-serif;background:#fbfaf7;color:#1d2433;padding:26px 30px;height:100vh;overflow:hidden}
+h1{font-size:23px;letter-spacing:-.4px}p.sub{color:#717a8c;margin:4px 0 18px}
+.row{display:flex;gap:12px;margin-bottom:14px}.box{background:#fff;border:1px solid #e7e4dc;border-radius:12px;padding:13px 16px;flex:1}
+.box b{display:block;font-size:22px;margin-top:3px;letter-spacing:-.4px}.box span{color:#717a8c;font-size:12px}.up{color:#0d8a6a!important}
+.chart{padding:16px 18px 10px;margin-bottom:14px}.chart h2,.people h2{font-size:14px;margin-bottom:8px}
+svg{display:block;width:100%}svg text{font-size:11px;fill:#8a92a2}
+.people div{display:flex;padding:8px 0;border-top:1px solid #efece5}.people div>*{flex:1}.people i{font-style:normal;color:#717a8c}
+</style>
+<h1>Harbour ferries</h1><p class="sub">Passengers this summer, all four lines</p>
+<div class="row"><div class="box"><span>Passengers</span><b>48,210</b><span class="up">+12% on last year</span></div>
+<div class="box"><span>On time</span><b>96.4%</b><span class="up">+1.8%</span></div>
+<div class="box"><span>Busiest line</span><b>Island loop</b><span>14 trips a day</span></div></div>
+<div class="box chart"><h2>Passengers by week</h2><svg viewBox="0 0 640 250" id="c"></svg></div>
+<div class="box people"><h2>Who to ask</h2><div><b style="all:unset;flex:1">Mia Larsen</b><i>Timetable</i><i>mia@example.com</i></div><div><b style="all:unset;flex:1">Theo Banks</b><i>Boats</i><i>theo@example.com</i></div></div>
+<script>
+const v=[34,41,38,52,49,63,71,96,83,78,66,58],m=['Jun','','','','Jul','','','','Aug','','',''];let s='';
+for(let i=0;i<4;i++)s+=`<line x1="30" x2="636" y1="${20+i*66}" y2="${20+i*66}" stroke="#eeebe3"/><text x="0" y="${24+i*66}">${6-i*2}k</text>`;
+v.forEach((n,i)=>{const h=n*2;s+=`<rect x="${42+i*50}" y="${218-h}" width="32" height="${h}" rx="5" fill="${i==7?'#ff7a59':'#3f6fe0'}"/><text x="${46+i*50}" y="238">${m[i]}</text>`});c.innerHTML=s;
+</script>
