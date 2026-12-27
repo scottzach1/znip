@@ -118,40 +118,19 @@ impl Cards {
     /// is, and until `wanted` is done.
     pub fn add(&mut self, id: CardId, size: Size, output: String, wanted: Vec<Action>) {
         self.cards.push(Card {
-            id,
-            picture: size,
-            height: height(size),
-            output,
-            is_written: false,
             is_leaving: self.settings.close_after_use && !wanted.is_empty(),
             wanted,
-            busy: None,
-            revision: 0,
-            running: Vec::new(),
-            saved: None,
-            failed: Vec::new(),
             owes_reply: true,
-            idle_since: None,
+            ..Card::new(id, size, output)
         });
     }
 
     /// Brings back a capture from before a restart. It is older than all others.
     pub fn restore(&mut self, id: CardId, size: Size, output: String, now: u64) {
         let card = Card {
-            id,
-            picture: size,
-            height: height(size),
-            output,
             is_written: true,
-            wanted: Vec::new(),
-            running: Vec::new(),
-            is_leaving: false,
-            busy: None,
-            revision: 0,
-            saved: None,
-            failed: Vec::new(),
-            owes_reply: false,
             idle_since: Some(now),
+            ..Card::new(id, size, output)
         };
         let place = self.cards.partition_point(|other| other.id < id);
         self.cards.insert(place, card);
@@ -448,6 +427,26 @@ fn height(picture: Size) -> i32 {
 }
 
 impl Card {
+    /// With nothing done yet and nothing to do.
+    fn new(id: CardId, size: Size, output: String) -> Self {
+        Self {
+            id,
+            picture: size,
+            height: height(size),
+            output,
+            is_written: false,
+            wanted: Vec::new(),
+            running: Vec::new(),
+            is_leaving: false,
+            busy: None,
+            revision: 0,
+            saved: None,
+            owes_reply: false,
+            failed: Vec::new(),
+            idle_since: None,
+        }
+    }
+
     /// Not while its file is still being written or read.
     fn begin(&mut self, what: Busy) -> bool {
         let is_idle = self.is_written && self.wanted.is_empty() && self.running.is_empty();
@@ -650,8 +649,11 @@ mod tests {
         assert!(cards.finish(1, Action::Copy, Ok(None), 0).is_empty());
         let effects = cards.finish(1, Action::Save, Ok(Some("a".into())), 0);
         assert_eq!(effects, [done(Some("a")), Effect::Discard(1)]);
-        // The order of the results does not matter.
-        let mut cards = super::tests::cards(keep(), &[Action::Copy, Action::Save]);
+    }
+
+    #[test]
+    fn a_command_that_wants_both_takes_the_results_in_any_order() {
+        let mut cards = cards(keep(), &[Action::Copy, Action::Save]);
         cards.written(1, Ok(()), 0);
         assert!(
             cards

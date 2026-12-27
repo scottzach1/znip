@@ -7,8 +7,8 @@ use crate::clipboard::PNG;
 use crate::daemon::App;
 use crate::draw;
 use crate::log::log;
+use crate::store;
 use crate::wayland::Silent;
-use jiff::ZonedDateTime;
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
 use smithay_client_toolkit::dispatch2::Dispatch2;
@@ -99,9 +99,7 @@ impl App {
             .get_or_insert_with(|| manager.get_data_device(&seat, queue, Drags));
         let about = self.about.get(&card).ok_or("the capture is gone")?;
         let small = self.pictures.get(&card).ok_or("the capture is gone")?;
-        let taken = about.taken.parse();
-        let taken = taken.unwrap_or_else(|_| ZonedDateTime::now());
-        let stem = name::stem(&self.config.save.filename, &about.subject, &taken)?;
+        let stem = store::stem(&self.config, about)?;
 
         let picture = draw::dragged(small, scale).ok_or("there is no memory for it")?;
         let mut pool = SlotPool::new(4, &wayland.shm).map_err(|error| error.to_string())?;

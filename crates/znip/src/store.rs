@@ -1,12 +1,14 @@
 //! The files that znip writes.
 
 use crate::log::log;
+use jiff::ZonedDateTime;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use znip_core::cards::CardId;
 use znip_core::config::{self, Config};
+use znip_core::name;
 use znip_core::picture::Picture;
 use znip_core::waiting::{self, Waiting};
 
@@ -243,7 +245,10 @@ impl Folder {
 
 /// Reads the config, which does not have to exist.
 pub fn read_config() -> Result<Config, String> {
-    let variable = |name| std::env::var_os(name).map(PathBuf::from);
+    read_config_of(|name| std::env::var_os(name).map(PathBuf::from))
+}
+
+fn read_config_of(variable: impl Fn(&str) -> Option<PathBuf>) -> Result<Config, String> {
     let absolute = |path: &PathBuf| path.is_absolute();
     let home = || Some(variable("HOME").filter(absolute)?.join(".config"));
     let folder = variable("XDG_CONFIG_HOME").filter(absolute).or_else(home);
@@ -266,6 +271,13 @@ pub fn read_config() -> Result<Config, String> {
         .read_to_end(&mut text)
         .map_err(error)?;
     Config::read(&text).map_err(|error| format!("config.toml: {error}"))
+}
+
+/// The name of a saved capture, without its ending.
+pub fn stem(config: &Config, about: &Waiting) -> Result<String, String> {
+    let taken = about.taken.parse();
+    let taken = taken.unwrap_or_else(|_| ZonedDateTime::now());
+    name::stem(&config.save.filename, &about.subject, &taken)
 }
 
 /// Makes a new file in the user's folder and lets `write` fill it. Removes it again if
@@ -407,6 +419,39 @@ mod tests {
         DirBuilder::new().mode(0o755).create(&dir).unwrap();
         assert!(Folder::open(dir.clone()).is_err());
         fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_config_is_where_the_variables_say() {
+        let dir = folder("config");
+        let write = |folder: &str, text: &str| {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+            fs::write(dir.join(folder).join("config.toml"), text).unwrap();
+        };
+        let timeout = |home: &str, other: Option<&Path>| {
+            let read = read_config_of(|name| match name {
+                "HOME" => Some(dir.join(home)),
+                _ => other.map(PathBuf::from),
+            });
+            read.map(|config| config.cards.timeout)
+        };
+        assert_eq!(timeout("home", None), Ok(0));
+        write("home/.config/znip", "[cards]\ntimeout = 1");
+        write("other/znip", "[cards]\ntimeout = 2");
+        assert_eq!(timeout("home", None), Ok(1));
+        assert_eq!(timeout("home", Some(&dir.join("other"))), Ok(2));
+        // Only absolute ones count.
+        assert_eq!(timeout("home", Some(Path::new("other"))), Ok(1));
+        assert_eq!(
+            read_config_of(|_| None).map(|config| config.cards.timeout),
+            Ok(0)
+        );
+        fs::create_dir_all(dir.join("folder/znip/config.toml")).unwrap();
+        let error = timeout("home", Some(&dir.join("folder"))).unwrap_err();
+        assert!(error.contains("not a file"), "{error}");
+        write("home/.config/znip", &"#".repeat(config::MAX_BYTES + 1));
+        assert!(timeout("home", None).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

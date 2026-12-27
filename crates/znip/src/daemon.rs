@@ -29,7 +29,6 @@ use znip_core::cards::{self, Action, CardId, Cards, Effect};
 use znip_core::config::Config;
 use znip_core::geometry::{Rect, Size};
 use znip_core::message::{self, Done, Request};
-use znip_core::name;
 use znip_core::picture::Picture;
 use znip_core::waiting::Waiting;
 use znip_core::windows::{Placed, Window};
@@ -464,8 +463,7 @@ impl App {
             let about = about.ok_or("the capture is gone")?;
             let home = std::env::var("HOME").ok();
             let directory = config.directory(home.as_deref())?;
-            let taken = about.taken.parse().unwrap_or_else(|_| ZonedDateTime::now());
-            let stem = name::stem(&config.save.filename, &about.subject, &taken)?;
+            let stem = store::stem(&config, &about)?;
             let path = store::save(Path::new(&directory), &stem, |to| {
                 let copy = File::open(&picture).and_then(|mut from| std::io::copy(&mut from, to));
                 copy.map(drop)
