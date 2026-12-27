@@ -83,6 +83,7 @@ Window capture and window picking currently require [zbspwm](https://github.com/
 | Spanning a single region across two monitors | Capture each monitor separately |
 | GNOME | Lacks the required capture and layer-shell protocols |
 | KDE | Requires KDE-specific capture APIs rather than the shared protocol |
+| Distribution packages (AUR and others) | Not available for now; build from source |
 | X11 | `flameshot` or similar X11 tools |
 
 ## Known limits

@@ -172,7 +172,7 @@ There is no async runtime; thumbnail downscaling is a small box-averaging routin
 Measured on river 0.5.2 (wlroots 0.20.3) with an NVIDIA RTX 3080 and a 5120×1440 monitor:
 
 - Full 5120×1440 monitor capture (including hiding card surfaces): ~24 ms.
-- Fast PNG compression adds ~125 ms (run asynchronously off the event loop).
+- For comparison, `grim` with its fastest PNG compression (`-l 1`) adds ~125 ms. znip compresses off the event loop.
 - Unpadded `width * 3` row stride captures arbitrary window widths (tested on 1055, 1271, and 3830 px widths) where 4-byte padded strides fail under wlroots.
 
 ## Technical risks

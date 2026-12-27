@@ -2,6 +2,8 @@
 
 znip runs as your user account and captures whatever is displayed on screen, which can include passwords, tokens, and private conversations. This document explains znip's protections, privacy trade-offs, threat boundaries, and automated checks.
 
+The last full security review ([#15](https://github.com/scottzach1/znip/issues/15)) took place before the editor and drag-and-drop were added.
+
 ## Threat mitigations
 
 | Threat | Mitigation |
@@ -12,10 +14,10 @@ znip runs as your user account and captures whatever is displayed on screen, whi
 | Overwriting existing files or following symlinks on save | Saved screenshots use `O_CREAT \| O_EXCL` (`create_new`), appending `-2`, `-3`, etc. if the filename or a symlink already exists at that path. |
 | Command injection via app IDs, filenames, or error text | znip never invokes a shell. Process spawning is confined to `programs.rs` (enforced by an `ast-grep` rule) and runs only `znip` itself, `znip-edit` resolved beside the running binary, and `notify-send` with `--` before arguments. `&` and `<` are escaped before passing text to `notify-send` so notification daemons do not interpret markup. |
 | Accidental clipboard exposure | Captures are never placed on the clipboard unless requested via `--copy`, clicking **Copy**, or setting `after_capture.copy = true`. Note that a clipboard manager may persist copied images to disk. |
-| Oversized, slow, or malformed inputs and resource exhaustion | Hard size caps apply to config files (64 KiB), IPC lines (64 KiB), `zbspwm` replies (4 MiB), decoded PNGs (256 MiB, 8-bit RGB only), daemon logs (256 KiB, consecutive duplicates suppressed), waiting captures (500 MB), and dragged copies (100 MB / 10 files). Buffer sizes use checked arithmetic. IPC allows at most 32 concurrent readers (2 s timeout) and 5 queued capture jobs. Queries to `zbspwm` and compositor frames have timeouts. Clipboard/drag transfers cap at 16 concurrent readers and 100/s, with a 5 s stall timeout and 60 s total limit. The daemon raises its open-file limit (`RLIMIT_NOFILE`) to the hard limit so paste file descriptors do not starve the connection; however, on systems with a low hard limit (under a few thousand) or against a paster faster than the daemon, the compositor can still drop the connection. Waiting captures survive such a disconnect. |
+| Oversized, slow, or malformed inputs and resource exhaustion | Hard size caps apply to config files (64 KiB), IPC lines (64 KiB), `zbspwm` replies (4 MiB), decoded PNGs (256 MiB, 8-bit RGB only), daemon logs (256 KiB, consecutive duplicates suppressed), waiting captures (500 MB), and dragged copies (100 MB / 10 files). Buffer sizes use checked arithmetic. IPC allows at most 32 concurrent readers (2 s timeout) and 5 queued capture jobs. Queries to `zbspwm` and compositor frames have timeouts. Clipboard/drag transfers cap at 16 concurrent readers and 100/s, with a 5 s stall timeout and 60 s total limit. The daemon raises its open-file limit (`RLIMIT_NOFILE`) to the hard limit so paste file descriptors do not starve the connection; however, on systems with a low hard limit (under a few thousand) or against a paster faster than the daemon, the compositor can still drop the connection, which ends the daemon. Waiting captures come back with the next one, but a copied picture is lost. |
 | Malicious or swapped editor outputs | `znip-edit` only decodes 8-bit RGB PNGs within the 256 MiB limit. Before reading `{id}.edit`, the daemon verifies via `symlink_metadata` that it is a regular file (not a symlink or FIFO) and checks device/inode identity. |
 | Memory safety bugs | Workspace-wide `#![deny(unsafe_code)]`; any future exception requires an explicit `allow` attribute with a reason and safety documentation. |
-| Supply-chain and dependency risk | The `znip` daemon keeps a small, locked dependency set from `crates.io` only, audited by `cargo-deny`. `znip-edit` pulls in a much larger GUI dependency tree (`eframe`/`egui`) and is therefore isolated as a separate executable launched only on demand. |
+| Supply-chain and dependency risk | The `znip` daemon keeps a small, locked dependency set from `crates.io` only, checked against published advisories by `cargo-deny`. `znip-edit` pulls in a much larger GUI dependency tree (`eframe`/`egui`) and is therefore isolated as a separate executable launched only on demand. |
 
 znip makes no network connections at runtime.
 
@@ -51,4 +53,4 @@ Session tests launch headless Sway instances and require `sway`, `grim`, and `wl
 | GitHub Actions hardening | `actionlint`, `zizmor` | Runtime behaviour inside third-party actions |
 | Shell scripts | `shellcheck` | |
 
-`dev/tools.sh` downloads every external tool at a pinned version and verifies both archive and binary SHA-256 checksums on every run.
+`dev/tools.sh` downloads every external tool at a pinned version and verifies the SHA-256 checksum of each archive when it is downloaded, and of each program on every run.

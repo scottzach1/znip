@@ -10,7 +10,10 @@ trap 'rm -rf "$profile"' EXIT
 draw() {
 	google-chrome-stable --headless --user-data-dir="$profile" --hide-scrollbars \
 		--force-device-scale-factor="$3" --window-size="$2" \
-		--screenshot="$PWD/docs/media/$1.png" "file://$PWD/dev/demo/banner.html" 2>/dev/null
+		--screenshot="$PWD/docs/media/$1.png" "file://$PWD/dev/demo/banner.html" 2>"$profile/log" || {
+		cat "$profile/log" >&2
+		return 1
+	}
 }
 draw banner 1280,360 2
 draw social 1280,640 1

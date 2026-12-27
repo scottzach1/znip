@@ -8,6 +8,10 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 base=${1:-origin/main}
+git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
+	echo "$base is no commit or branch. Usage: dev/check.sh [BASE [CHECK...]]" >&2
+	exit 2
+}
 tools=$(dev/tools.sh) || exit 1
 PATH=$tools:$PATH
 # Installs the toolchain first if needed, so parallel checks do not race to.

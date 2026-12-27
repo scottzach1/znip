@@ -3,7 +3,8 @@
 
 Usage: dev/demo/record.py drag|edit|copy OUTPUT.webp
 
-Needs river, zbspwm, bspc, Chrome, awww, wlr-randr, grim, ffmpeg and Pillow, and a build of
+Needs river, zbspwm, bspc, Chrome, awww, wlr-randr, grim, ffmpeg, unshare and Pillow, the
+Adwaita cursors and the font Adwaita Sans, and a build of
 znip with `cargo build --release --bins --examples`. CARGO_TARGET_DIR says where that is.
 The mouse goes on only after each picture is taken, so it is smooth on any computer.
 """
@@ -38,12 +39,14 @@ def wait_for(what, is_true):
 
 
 class Desktop:
-    def __init__(self, output):
+    def __init__(self):
         self.dir = Path(tempfile.mkdtemp(prefix="znip-demo-"))
         self.children = []
         self.at = (900.0, 300.0)
         self.caption = None
         self.shape = "default"
+
+    def begin(self, output):
         d = self.dir
         for name in ["config/zbspwm", "home"]:
             (d / name).mkdir(parents=True)
@@ -133,7 +136,8 @@ class Desktop:
 
     def open(self, page):
         before = self.count()
-        # Without a network, as nothing here needs one.
+        # Without a network, as nothing here needs one. The sandbox of Chrome cannot start in
+        # there, and is not needed for pages of this repository.
         self.start(
             ["unshare", "-rn", "google-chrome-stable", "--no-sandbox", "--test-type"]
             + [f"--user-data-dir={self.dir}/chrome-{page}", "--ozone-platform=wayland"]
@@ -198,7 +202,6 @@ class Desktop:
     def end(self):
         self.video.stdin.close()
         self.video.wait()
-        self.close()
 
     def close(self):
         for child in reversed(self.children):
@@ -213,6 +216,8 @@ class Desktop:
             except ProcessLookupError:
                 pass
             child.wait()
+        # Their numbers may belong to others from now on.
+        self.children.clear()
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
@@ -371,9 +376,12 @@ DEMOS = {"drag": drag, "edit": edit, "copy": copy}
 
 
 def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in DEMOS:
+        sys.exit(__doc__)
     name, output = sys.argv[1:]
-    desktop = Desktop(output)
+    desktop = Desktop()
     try:
+        desktop.begin(output)
         DEMOS[name](desktop)
         desktop.end()
     finally:

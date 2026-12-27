@@ -37,7 +37,7 @@ dev/check.sh origin/main lint format tests
 
 Available checks: `lint`, `tests`, `session`, `format`, `rules`, `dependencies`, `scripts`, `workflows`, `leaks`, `live_secrets`, and `commits`.
 
-- `dev/tools.sh` downloads the pinned helper tools (`actionlint`, `ast-grep`, `cargo-deny`, `gitleaks`, `shellcheck`, `trufflehog`, `zizmor`) into `${XDG_CACHE_HOME:-$HOME/.cache}/znip-tools/bin` and verifies their SHA-256 checksums on every run.
+- `dev/tools.sh` downloads the pinned helper tools (`actionlint`, `ast-grep`, `cargo-deny`, `gitleaks`, `shellcheck`, `trufflehog`, `zizmor`) into `${XDG_CACHE_HOME:-$HOME/.cache}/znip-tools/bin` and verifies their SHA-256 checksums on every run. The tools are x86_64 Linux programs, and downloading them needs `curl`, `unzip`, and `sha256sum`.
 - `session` runs integration tests inside headless Sway instances. It requires `sway`, `grim`, and `wl-clipboard` (`wl-paste`); locally it is skipped if any of those are missing.
 - CI splits the suite into two workflows (`checks` and `tests`) running on pull requests, pushes to `main`, and weekly.
 
@@ -67,7 +67,7 @@ dev/tools.sh
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary` (or `type: summary` for project-wide changes).
 
-The `commit-msg` hook enforces:
+Write every commit message like this. The `commit-msg` hook checks everything except the imperative mood and the body text:
 
 1. **Subject line:** `type(scope): summary` (or `type: summary`), imperative mood, no trailing period, at most 72 characters. Append `!` before `:` for breaking changes (e.g. `feat(cli)!: ...`).
 2. **Blank line** immediately after the subject.
@@ -121,10 +121,11 @@ Omit the scope for project-wide changes. If a change spans two unrelated scopes,
 
 ## Pull requests
 
-1. Branch from `main` using `type/short-name` (for example `feat/capture`).
-2. Keep commits small so each one builds and passes tests on its own.
-3. Run `dev/check.sh` and fix any issues before opening the pull request.
-4. Open a pull request linking the relevant issue, using the same Conventional Commits format for the PR title.
+1. Open an issue first if there is none, because every commit has to reference one.
+2. Branch from `main` using `type/short-name` (for example `feat/capture`).
+3. Keep commits small so each one builds and passes tests on its own.
+4. Run `dev/check.sh` and fix any issues before opening the pull request.
+5. Open a pull request linking the relevant issue, using the same Conventional Commits format for the PR title.
 
 ---
 

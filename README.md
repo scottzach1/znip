@@ -23,7 +23,7 @@ It is built for keyboard-driven tiling Wayland setups, specifically [river](http
 
 **Quick markup and redaction.** Click the pencil icon on a card to open `znip-edit`, a separate lightweight editor for cropping, drawing arrows and boxes, adding outlined text, numbering steps, and blacking out sensitive details. Clicking **Done** updates the card in place.
 
-<img src="docs/media/edit.webp" width="720" alt="Clicking the pencil icon on a card opens the editor. An arrow is drawn pointing to the highest bar of a chart, the words best week are typed beside it, the numbers 1 to 3 are placed in circles along the bars, and two email addresses are covered with solid black boxes. Clicking Done updates the card.">
+<img src="docs/media/edit.webp" width="720" alt="Clicking the pencil icon on a card opens the editor. An arrow is drawn pointing to the highest bar of a chart, the words best week are typed beside it, the numbers 1 to 3 are placed in circles on the chart, and two email addresses are covered with a solid black box. Clicking Done updates the card.">
 
 **Drag and drop.** Drag a card straight into a chat client, file manager, or terminal. The target receives a PNG file (or image data) and the card closes once the drop finishes.
 
@@ -83,11 +83,12 @@ Waiting cards return automatically when the new daemon starts. Any screenshot cu
 ### Uninstalling
 
 ```sh
+znip clear   # discards captures that are still waiting
 znip quit
 rm -f ~/.local/bin/znip ~/.local/bin/znip-edit
 ```
 
-Optionally remove `~/.config/znip` and your hotkey bindings. Saved screenshots are not touched.
+Optionally remove `~/.config/znip`, your hotkey bindings, and `~/.cache/znip-tools` if you ran the development checks. Saved screenshots are not touched.
 
 ## Usage
 
@@ -108,6 +109,13 @@ Print
 ```
 
 Reload `zbspwm` with `bspc wm -r` to apply the changes.
+
+On Sway, where only screens and regions can be captured, add to your config:
+
+```
+bindsym Mod4+Shift+s exec znip region
+bindsym Print exec znip screen
+```
 
 ### Working with cards
 
