@@ -1,0 +1,67 @@
+# Maintainer: Zac Scott <me@zaci.dev>
+pkgname=znip
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='CleanShot-like screenshot tool for Wayland, whose captures wait as cards in a corner'
+arch=(x86_64)
+url='https://github.com/scottzach1/znip'
+license=(BSD-2-Clause OFL-1.1)
+# The last three are only loaded while the programs run, so ldd does not show them.
+depends=(glibc libgcc libglvnd libxkbcommon wayland)
+makedepends=(cargo git)
+optdepends=(
+	'libnotify: show errors of commands that a hotkey starts'
+	'opengl-driver: open the editor'
+	'zbspwm: capture windows, in river'
+)
+# Rust cannot link C code that was compiled for link-time optimisation.
+options=(!debug !lto)
+source=("git+$url.git#tag=v$pkgver" LIBRARIES-more)
+# The tag of a release cannot contain a checksum of itself.
+sha256sums=(SKIP 90dc08b25101380e9bcfe774e19235355e87679c5676217025c2fbaa3667a721)
+
+prepare() {
+	cd znip
+	cargo fetch --locked --target x86_64-unknown-linux-gnu
+}
+
+build() {
+	cd znip
+	# Not one from the settings of whoever builds it, as it has to run on any x86_64.
+	export CARGO_TARGET_DIR=target CARGO_ENCODED_RUSTFLAGS=
+	cargo build --frozen --release
+}
+
+check() {
+	cd znip
+	export CARGO_TARGET_DIR=target CARGO_ENCODED_RUSTFLAGS=
+	cargo test --frozen --release
+}
+
+package() {
+	cd znip
+	install -Dt "$pkgdir/usr/bin" target/release/znip target/release/znip-edit
+	install -Dm644 -t "$pkgdir/usr/share/doc/znip" README.md docs/*.md
+	local licences=$pkgdir/usr/share/licenses/znip
+	install -Dm644 -t "$licences" LICENSE crates/edit/src/LiberationSans-LICENSE
+	_libraries "$srcdir/LIBRARIES-more" >"$licences/LIBRARIES"
+	chmod 644 "$licences/LIBRARIES"
+}
+
+# The licences of the libraries that are part of the programs. Fails if one has none.
+_libraries() {
+	local sources=${CARGO_HOME:-$HOME/.cargo}/registry/src name version licence file files
+	cat "$1"
+	cargo tree --frozen --edges normal --prefix none --no-dedupe --format '{p}|{l}' |
+		grep -v -e '(/' -e '^|*$' | sort -u |
+		while IFS='| ' read -r name version licence; do
+			printf '\n==== %s %s (%s)\n' "$name" "${version#v}" "${licence#*|}"
+			files=("$sources"/*/"$name-${version#v}"/{LICEN[CS]E,COPYING,NOTICE,license}*)
+			for file in "${files[@]}"; do
+				[ ! -f "$file" ] || { echo; cat "$file"; }
+			done
+			[[ -n $(find "${files[@]}" -maxdepth 0 -type f 2>/dev/null) ]] ||
+				grep '^====' "$1" | grep -qw "$name" ||
+				{ echo "there is no licence for $name" >&2; return 1; }
+		done
+}

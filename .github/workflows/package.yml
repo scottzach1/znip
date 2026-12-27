@@ -1,0 +1,92 @@
+name: package
+
+# Builds the Arch package of a release, installs it in a clean container, and adds it to
+# the release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag of a release that has no package yet
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: package-${{ inputs.tag || github.ref_name }}
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  # The same for every release, so that the link to the newest one never changes.
+  PACKAGE: znip-x86_64.pkg.tar.zst
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # The image may be older than the keys of the packages.
+      - run: pacman -Sy --noconfirm archlinux-keyring
+      - run: pacman -Su --noconfirm --needed git rust
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # makepkg refuses to run as root.
+      - run: |
+          useradd --create-home builder
+          chown -R builder packaging
+          # For makepkg, to install the dependencies.
+          echo 'builder ALL=(ALL) NOPASSWD: /usr/bin/pacman' >/etc/sudoers.d/builder
+      - name: Check that the PKGBUILD is for this release
+        working-directory: packaging
+        run: |
+          version=$(su builder -c 'makepkg --printsrcinfo' | awk '$1 == "pkgver" { print $3 }')
+          test "v$version" = "$TAG"
+      - run: su builder -c 'makepkg --syncdeps --noconfirm'
+        working-directory: packaging
+      - run: mv packaging/znip-*.pkg.tar.zst "$PACKAGE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: ${{ env.PACKAGE }}
+          if-no-files-found: error
+
+  install:
+    needs: build
+    runs-on: ubuntu-24.04
+    # Without the tools to build it.
+    container: archlinux:base@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+      - run: pacman -Sy --noconfirm archlinux-keyring
+      - run: pacman -Su --noconfirm
+      - run: pacman -U --noconfirm "$PACKAGE"
+      - run: test "$(znip --version)" = "znip ${TAG#v}"
+      - name: Check that the libraries of both programs are there
+        run: |
+          if ldd /usr/bin/znip /usr/bin/znip-edit | grep 'not found'; then exit 1; fi
+          ldconfig -p | grep -c -e libEGL.so.1 -e libwayland-client.so.0 -e libwayland-egl.so.1 -e libxkbcommon.so.0 | grep -x 4
+      - run: pacman -R --noconfirm znip && test ! -e /usr/bin/znip
+
+  upload:
+    needs: install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+      # Fails if the release has one already, as nobody should get another file later.
+      - run: gh release upload "$TAG" "$PACKAGE" --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
