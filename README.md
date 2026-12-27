@@ -21,9 +21,9 @@ It is built for keyboard-driven tiling Wayland setups, specifically [river](http
 
 <img src="docs/media/copy.webp" width="720" alt="Two windows are clicked one after the other and stack as cards in the corner. Clicking Copy on one card puts the screenshot on the clipboard, and it is pasted into a chat window.">
 
-**Quick markup and redaction.** Click the pencil icon on a card to open `znip-edit`, a separate lightweight editor for cropping, drawing arrows and boxes, adding outlined text, and blacking out sensitive details. Clicking **Done** updates the card in place.
+**Quick markup and redaction.** Click the pencil icon on a card to open `znip-edit`, a separate lightweight editor for cropping, drawing arrows and boxes, adding outlined text, numbering steps, and blacking out sensitive details. Clicking **Done** updates the card in place.
 
-<img src="docs/media/edit.webp" width="720" alt="Clicking the pencil icon on a card opens the editor. An arrow is drawn pointing to the highest bar of a chart, the words best week are typed beside it, and two email addresses are covered with solid black boxes. Clicking Done updates the card.">
+<img src="docs/media/edit.webp" width="720" alt="Clicking the pencil icon on a card opens the editor. An arrow is drawn pointing to the highest bar of a chart, the words best week are typed beside it, the numbers 1 to 3 are placed in circles along the bars, and two email addresses are covered with solid black boxes. Clicking Done updates the card.">
 
 **Drag and drop.** Drag a card straight into a chat client, file manager, or terminal. The target receives a PNG file (or image data) and the card closes once the drop finishes.
 
@@ -123,7 +123,8 @@ Waiting cards survive a daemon restart, but are cleared when you log out.
 
 Click the pencil icon on any card to open `znip-edit`:
 
-- **Tools:** `c` Crop, `a` Arrow, `b` Box, `t` Text, `h` Hide (solid black redaction)
+- **Tools:** `c` Crop, `a` Arrow, `b` Box, `t` Text, `n` Number, `h` Hide (solid black redaction)
+- **Numbers:** each click places the next number in a circle. Click a number again to count it up, or scroll to change it either way; the next one continues from there.
 - **Colours:** `1`–`4`
 - **Actions:** `Ctrl+Z` Undo, `Ctrl+Enter` Done, `Escape` Cancel current stroke (or close if there are no edits)
 

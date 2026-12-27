@@ -65,7 +65,7 @@ Validation rules:
 - **Cards:** stacked in any screen corner with hover buttons for Copy, Save, Edit, and Close.
 - **Clipboard:** serves `image/png` via `ext-data-control-v1` so pasting continues to work after a card closes.
 - **Drag and drop:** drags a card directly into other programs as a file URI or raw PNG.
-- **Editing:** launches `znip-edit` for cropping, arrows, boxes, outlined text, and solid-black redaction.
+- **Editing:** launches `znip-edit` for cropping, arrows, boxes, outlined text, numbered steps, and solid-black redaction.
 - **Persistence:** waiting captures survive a daemon restart or crash (cleared on logout).
 
 Window capture and window picking currently require [zbspwm](https://github.com/scottzach1/zbspwm) on [river](https://codeberg.org/river/river). Support for querying windows on Sway or Hyprland does not exist yet and may be added later.
