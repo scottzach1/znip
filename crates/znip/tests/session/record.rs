@@ -179,7 +179,7 @@ fn a_click_records_where_the_window_is() {
     sway.mouse(&["press", "release", "move 10 10"]);
     wait_for_start(&sway, 0);
     // It goes on with the place where the window was.
-    sway.tell("move position 0 0");
+    sway.tell("[app_id=above] move position 0 0");
     std::thread::sleep(Duration::from_millis(300));
     let output = stop(&sway, command).succeeds();
     assert!(output.contains("/above_20"), "{output}");
@@ -226,6 +226,8 @@ fn a_recording_waits_as_a_card() {
 fn a_recording_can_be_dragged_into_a_program() {
     let mut sway = Sway::start();
     sway.open_target("files", "text/uri-list");
+    // The first move makes the pointer, which znip has to know before a click.
+    sway.mouse(&["move 10 10"]);
     let background = sway.look().at(60, 240);
     let command = record(&mut sway, "");
     stop(&sway, command).succeeds();
