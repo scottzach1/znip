@@ -2,7 +2,7 @@
 //! window covers the screen, and the second one floats above its middle.
 
 use crate::picture::{RED, WHITE, is_dark, read};
-use crate::sway::{Started, Sway, wait_for};
+use crate::sway::{FIRST, Started, Sway, wait_for};
 use crate::zbspwm::placements;
 use std::time::{Duration, Instant};
 
@@ -106,6 +106,20 @@ fn without_zbspwm_it_still_drags() {
     let _zbspwm = sway.stand_in_silently();
     let start = Instant::now();
     drags(&mut sway);
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn it_fails_at_once_if_the_last_monitor_goes() {
+    let sway = Sway::with_two_windows();
+    let zbspwm = sway.stand_in_silently();
+    let command = sway.start_znip("select");
+    // It asks for the windows, and has seen the monitor before that.
+    let _question = zbspwm.accept().unwrap();
+    let start = Instant::now();
+    sway.tell(&format!("output {FIRST} disable"));
+    command.done().fails(1, "there is no monitor");
     assert!(start.elapsed() < Duration::from_secs(3));
 }
 

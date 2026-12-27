@@ -457,7 +457,11 @@ impl App {
             pixels: None,
             monitor,
         });
-        let monitors = monitors.collect();
+        let monitors: Vec<_> = monitors.collect();
+        // The last one can go while the window manager is asked.
+        if monitors.is_empty() {
+            return self.fail("there is no monitor");
+        }
         self.enter(Step::Freezing(monitors));
     }
 
