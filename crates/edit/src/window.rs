@@ -235,6 +235,7 @@ impl eframe::App for Editor {
     }
 }
 
+#[derive(Debug, PartialEq)]
 enum Act {
     Close,
     Done,
@@ -598,4 +599,82 @@ fn zoomed(picture: &Picture, area: geometry::Rect, zoom: f32) -> Option<Pixmap> 
 fn image(pixmap: &Pixmap) -> ColorImage {
     let size = [pixmap.width() as usize, pixmap.height() as usize];
     ColorImage::from_rgba_premultiplied(size, pixmap.data())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edits() -> Edits {
+        let size = Size {
+            width: 400,
+            height: 300,
+        };
+        Edits::new(size, COLOURS[0].0)
+    }
+
+    fn at(x: f32, y: f32) -> Point {
+        Point::from_xy(x, y)
+    }
+
+    #[test]
+    fn keys_choose_tools_and_colours() {
+        let mut edits = edits();
+        for (tool, _, key) in TOOLS {
+            assert_eq!(press(&mut edits, key, false, Modifiers::NONE), None);
+            assert!(edits.tool() == tool);
+        }
+        for (colour, key) in COLOURS {
+            press(&mut edits, key, false, Modifiers::NONE);
+            assert_eq!(edits.colour(), colour);
+        }
+        // Ctrl+C is not for the crop.
+        press(&mut edits, Key::C, false, Modifiers::COMMAND);
+        assert!(edits.tool() == Tool::Hide);
+        // While typing, letters are only that.
+        edits.choose(Tool::Text);
+        edits.press(at(10.0, 10.0));
+        press(&mut edits, Key::C, false, Modifiers::NONE);
+        press(&mut edits, Key::Num1, false, Modifiers::NONE);
+        assert!(edits.is_typing() && edits.tool() == Tool::Text);
+        assert_eq!(edits.colour(), COLOURS[3].0);
+    }
+
+    #[test]
+    fn escape_never_loses_what_is_finished() {
+        let mut edits = edits();
+        let escape = |edits: &mut Edits, repeat| press(edits, Key::Escape, repeat, Modifiers::NONE);
+        // Only ends the text, also if the key is held.
+        edits.choose(Tool::Text);
+        edits.press(at(10.0, 10.0));
+        edits.write("a");
+        assert_eq!(escape(&mut edits, false), None);
+        assert!(!edits.is_typing());
+        assert_eq!(escape(&mut edits, true), None);
+        assert_eq!(escape(&mut edits, false), Some(Act::Close));
+        edits.press(at(10.0, 10.0));
+        edits.write("a");
+        press(&mut edits, Key::Enter, false, Modifiers::NONE);
+        assert_eq!(edits.finished().len(), 1);
+        assert_eq!(escape(&mut edits, false), None);
+        press(&mut edits, Key::Z, false, Modifiers::COMMAND);
+        assert_eq!(escape(&mut edits, false), Some(Act::Close));
+    }
+
+    #[test]
+    fn enter_ends_the_text_and_with_control_everything() {
+        let mut edits = edits();
+        edits.choose(Tool::Text);
+        edits.press(at(10.0, 10.0));
+        edits.write("ab");
+        press(&mut edits, Key::Backspace, false, Modifiers::NONE);
+        assert_eq!(press(&mut edits, Key::Enter, true, Modifiers::NONE), None);
+        assert!(edits.is_typing());
+        assert_eq!(press(&mut edits, Key::Enter, false, Modifiers::NONE), None);
+        assert!(!edits.is_typing());
+        assert_eq!(press(&mut edits, Key::Enter, false, Modifiers::NONE), None);
+        let done = |edits: &mut Edits, repeat| press(edits, Key::Enter, repeat, Modifiers::COMMAND);
+        assert_eq!(done(&mut edits, true), None);
+        assert_eq!(done(&mut edits, false), Some(Act::Done));
+    }
 }

@@ -55,3 +55,77 @@ fn check(colour: png::ColorType, depth: png::BitDepth) -> Result<(), String> {
         Err("it is not from znip".into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    /// A file with no more pixels than there are bytes.
+    fn file(width: u32, height: u32, colour: png::ColorType, depth: png::BitDepth) -> Vec<u8> {
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, width, height);
+        encoder.set_color(colour);
+        encoder.set_depth(depth);
+        let mut writer = encoder.write_header().unwrap();
+        if width < 9 {
+            let row = colour.samples() * width as usize * depth as usize / 8;
+            writer
+                .write_image_data(&vec![7; row * height as usize])
+                .unwrap();
+            writer.finish().unwrap();
+        } else {
+            // Without any pixels, but a reader sees the size first.
+            writer.write_chunk(png::chunk::IDAT, &[]).unwrap();
+            drop(writer);
+        }
+        file
+    }
+
+    #[test]
+    fn what_was_written_can_be_read() {
+        let size_of = Size {
+            width: 3,
+            height: 2,
+        };
+        let rgb = (1..=18).collect();
+        let picture = Picture { size: size_of, rgb };
+        let mut file = Vec::new();
+        write(&picture, &mut file).unwrap();
+        assert_eq!(size(Cursor::new(&file)), Ok(size_of));
+        assert_eq!(read(Cursor::new(&file)), Ok(picture));
+        // Unfinished.
+        file.truncate(file.len() / 2);
+        assert!(read(Cursor::new(&file)).is_err());
+        assert!(read(Cursor::new(b"")).is_err() && size(Cursor::new(b"")).is_err());
+    }
+
+    #[test]
+    fn other_kinds_are_refused() {
+        use png::{BitDepth, ColorType};
+        let znip = file(4, 4, ColorType::Rgb, BitDepth::Eight);
+        assert!(read(Cursor::new(znip)).is_ok());
+        for (colour, depth) in [
+            (ColorType::Rgba, BitDepth::Eight),
+            (ColorType::Grayscale, BitDepth::Eight),
+            (ColorType::Rgb, BitDepth::Sixteen),
+        ] {
+            let other = file(4, 4, colour, depth);
+            let expected = "it is not from znip";
+            assert_eq!(size(Cursor::new(&other)).unwrap_err(), expected);
+            assert_eq!(read(Cursor::new(&other)).unwrap_err(), expected);
+        }
+    }
+
+    #[test]
+    fn a_huge_picture_is_refused_before_it_takes_memory() {
+        use png::{BitDepth, ColorType};
+        for side in [10_000, 0x7fff_ffff] {
+            let huge = file(side, side, ColorType::Rgb, BitDepth::Eight);
+            let error = read(Cursor::new(huge)).unwrap_err();
+            // From here, or from the PNG library.
+            let expected = ["it is too large", "limits are exceeded"];
+            assert!(expected.contains(&error.as_str()), "{error}");
+        }
+    }
+}

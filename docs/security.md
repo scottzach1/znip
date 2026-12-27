@@ -1,6 +1,6 @@
 # Security
 
-**Status:** agreed in #1. All of it is there, and was reviewed in #15.
+**Status:** agreed in #1. All of it is there. It was reviewed in #15, before there were the editor and dragging.
 
 znip runs as the logged-in user and handles pictures of whatever is on screen, which
 can include passwords and private messages.
