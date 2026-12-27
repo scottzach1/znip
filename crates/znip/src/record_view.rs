@@ -85,15 +85,13 @@ impl RecordView {
         })
     }
 
-    /// Whether it was its surface.
-    pub fn configured(&mut self, wayland: &Wayland, layer: &LayerSurface, size: Size) -> bool {
-        if self.layer != *layer {
-            return false;
-        }
+    pub fn is_on(&self, layer: &LayerSurface) -> bool {
+        self.layer == *layer
+    }
+
+    /// Shows everything on a monitor of that size.
+    pub fn configured(&mut self, wayland: &Wayland, size: Size) {
         let whole = size.rect();
-        if whole.is_empty() {
-            return true;
-        }
         for (patch, place) in self.lines.iter_mut().zip(recording::frame(self.area)) {
             patch.put(place.intersection(whole), &self.line);
         }
@@ -121,7 +119,6 @@ impl RecordView {
         surface.attach(Some(&self.nothing), 0, 0);
         surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         surface.commit();
-        true
     }
 
     /// Shows how long it has been recording.

@@ -24,7 +24,7 @@ znip makes no network connections at runtime.
 ## Privacy notes for your captures
 
 - **Closing vs. clipboard:** Clicking **Close** or running `znip clear` deletes waiting files from `$XDG_RUNTIME_DIR`. If you already copied a capture, it stays on the clipboard until something else is copied (or until `znip quit`, unless a clipboard manager holds it).
-- **Recordings wait on disk:** Unlike screenshots, recordings that wait are in `$XDG_STATE_HOME/znip/` (`~/.local/state` by default, folder mode `0700`) and stay there after a logout or reboot, until you close their cards or run `znip clear`. A copied or dragged recording leaves a file there as described below.
+- **Recordings wait on disk:** Unlike screenshots, recordings that wait are in `$XDG_STATE_HOME/znip/` (`~/.local/state` by default, folder mode `0700`) and stay there after a logout or reboot, until you close their cards or run `znip clear`. A copied or dragged recording leaves a file there as described below, however large it is. That is the same file as the one of the card, so a program that changes it changes both.
 - **Dragged copies:** Dropping a card onto another program leaves a copy in `$XDG_RUNTIME_DIR/znip-$WAYLAND_DISPLAY/dragged/` so the target can read it after the card closes. Up to 10 recent dragged files (or 100 MB total) remain until evicted by newer drags, removed by `znip clear`, or cleared at logout.
 - **Screen sharing:** Waiting cards sit on the `overlay` layer above normal windows. Anyone viewing your screen (including during screen sharing or recording by another tool) can see them.
 - **Swap:** Without `cards.timeout`, waiting captures stay in `$XDG_RUNTIME_DIR` until closed or logout. Although tmpfs lives in RAM, the kernel may page it out to swap.

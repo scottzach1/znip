@@ -5,6 +5,7 @@ pub mod bspwm;
 pub mod cards;
 pub mod config;
 pub mod geometry;
+pub mod matroska;
 pub mod message;
 pub mod name;
 pub mod picture;

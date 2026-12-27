@@ -1,4 +1,4 @@
-//! Recording a part of a monitor: which frame goes where, and what is around it.
+//! Recording a part of a monitor: what of it fits into a video, and what is around it.
 
 use crate::geometry::{Point, Rect, Size};
 
@@ -23,11 +23,6 @@ pub fn even(area: Rect) -> Option<Rect> {
         ..area
     };
     (!area.is_empty()).then_some(area)
-}
-
-/// How many frames have begun after some microseconds.
-pub fn frames(microseconds: u128, rate: u32) -> u64 {
-    u64::try_from(microseconds * u128::from(rate) / 1_000_000).unwrap_or(u64::MAX)
 }
 
 /// The lines around the area, none of them in it.
@@ -103,14 +98,6 @@ mod tests {
         assert_eq!(even(rect(3, 5, 7, 8)), Some(rect(3, 5, 6, 8)));
         assert_eq!(even(rect(3, 5, 1, 8)), None);
         assert_eq!(even(Rect::default()), None);
-    }
-
-    #[test]
-    fn frames_follow_the_time() {
-        assert_eq!(frames(0, 30), 0);
-        assert_eq!(frames(33_333, 30), 0);
-        assert_eq!(frames(33_334, 30), 1);
-        assert_eq!(frames(3_600_000_000, 60), 216_000);
     }
 
     #[test]

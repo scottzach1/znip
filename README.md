@@ -156,7 +156,7 @@ Waiting cards survive a daemon restart, but are cleared when you log out.
 
 - The result is an MP4 file (H.264) with the mouse pointer. There is no sound yet.
 - The video shows a fixed part of the screen: if a window moves away, the recording does not follow it, and whatever covers it is recorded too.
-- If the region fills the whole monitor, there is no room for the control, so use the hotkey to stop.
+- If the region leaves no room for the control, such as a window that fills the screen, use the hotkey to stop.
 - **Copy** puts the file on the clipboard for chat apps, browsers and file managers. A recording cannot be edited.
 
 ### Editing a capture
@@ -197,7 +197,7 @@ close_after_use = true    # after Copy, Save, or dropping it on a program
 
 [recording]
 directory = "~/Videos/Recordings"
-fps = 30                  # up to 60
+fps = 30                  # at most, up to 60
 ```
 
 Changes take effect on the next capture and update open cards as well. The save directory is created automatically when needed.

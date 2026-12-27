@@ -64,9 +64,9 @@ Users can click **Copy** or **Save** on a card before its PNG finishes writing; 
 
 ## Recording
 
-`znip record` uses the same capture protocol with a session that stays open, and asks for the pointer to be painted into the frames. The compositor sends a frame only when something has changed, but a video needs them at a constant rate. So a worker has the clock: it crops the newest frame and writes it to `ffmpeg` as often as the time needs, and writes the same one again when nothing has changed.
+`znip record` uses the same capture protocol with a session that stays open, and asks for the pointer to be painted into the frames. The compositor sends a frame only when something has changed. A worker crops each one and writes it to `ffmpeg` with its time, as an uncompressed Matroska stream (`matroska.rs`), and repeats the last one after a second without changes. So the video has a variable frame rate, as those of macOS do, and a still screen costs nearly nothing.
 
-At most three frames are with the worker. If `ffmpeg` cannot keep up, znip asks for fewer, so memory stays bounded and the video keeps the right length.
+At most three frames are with the worker. If `ffmpeg` cannot keep up, znip asks for fewer. The video then has fewer frames, but each at the right time, and neither memory nor the time to finish the file grows with the length of the recording.
 
 `ffmpeg` makes H.264 with `libx264` on the processor. A video encoder on the graphics card would be another thing that may be missing or limited in size, and was slower in measurements (a 1080p test ran at 367 frames per second with `libx264 -preset veryfast` and at 301 with NVENC on an RTX 3080).
 
@@ -78,7 +78,7 @@ What is around a recording cannot be in it, as it is a part of a monitor and not
 
 A window is recorded as the part of the monitor that it covered at the start. Capturing the window itself would follow it, but without its menus and, under wlroots 0.20, at scale 1.
 
-Recordings can be larger than the memory behind `$XDG_RUNTIME_DIR`, so they wait on disk in `$XDG_STATE_HOME/znip/recordings-$WAYLAND_DISPLAY/` (`~/.local/state` by default) as `{id}.mp4`, with a small `{id}.png` for the card and the same `{id}.json`. These two are written with the first frame. `ffmpeg` ends when its input does, also if znip crashes, so the next daemon finds a complete file; one without an index is logged and left until `znip clear`. Copying and dragging a recording offer a hard link in `dragged/`, as copying a large file would take too long at that moment.
+Recordings can be larger than the memory behind `$XDG_RUNTIME_DIR`, so they wait on disk in `$XDG_STATE_HOME/znip/recordings-$WAYLAND_DISPLAY/` (`~/.local/state` by default) as `{id}.mp4`, with a small `{id}.png` for the card and the same `{id}.json`. These two are written with the first frame. `ffmpeg` ends when its input does, also if znip crashes, and holds a lock on the file until then. So the next daemon waits for it before it shows the card. A file without an index is logged and left until `znip clear`. Copying and dragging a recording offer a hard link in a `dragged/` folder there, as copying a large file would take too long at that moment. The limits for dragged files below apply, but the newest one is kept whatever its size.
 
 ## Overlays
 
@@ -192,7 +192,7 @@ Measured on river 0.5.2 (wlroots 0.20.3) with an NVIDIA RTX 3080 and a 5120×144
 
 - Full 5120×1440 monitor capture (including hiding card surfaces): ~24 ms.
 - For comparison, `grim` with its fastest PNG compression (`-l 1`) adds ~125 ms. znip compresses off the event loop.
-- Recording 5112×1360 at 30 frames per second in headless Sway on that GPU: 19% of a processor core for znip and 216% for `ffmpeg` (24 threads), no frame lost. 1918×1000 at 60: 11% and 121%.
+- Recording 4954×1360 in headless Sway on that GPU, with 24 processor threads: at 30 frames per second 15% of a core for znip and 173% for `ffmpeg`, at 60 frames 35% and 364%. The file was ready about 0.1 s after the end.
 - Unpadded `width * 3` row stride captures arbitrary window widths (tested on 1055, 1271, and 3830 px widths) where 4-byte padded strides fail under wlroots.
 
 ## Technical risks

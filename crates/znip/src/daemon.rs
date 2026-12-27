@@ -176,14 +176,14 @@ pub fn run(session: &Session) -> Result<(), String> {
     let is_new = !session.waiting().exists();
     let folder = Folder::open(session.waiting())?;
     let recordings = session.recordings().and_then(Folder::open);
-    let mut found = folder.ids();
+    let found = folder.ids();
+    let mut recorded = Vec::new();
     match &recordings {
         Ok(recordings) => {
             if is_new {
                 recordings.take_all_back();
             }
-            found.extend(recordings.ids());
-            found.sort_unstable();
+            recorded = recordings.ids();
         }
         Err(error) => log(&format!("cannot record: {error}")),
     }
@@ -227,6 +227,10 @@ pub fn run(session: &Session) -> Result<(), String> {
     let compositor = connect(connection, events, &mut app)?;
     receive(results, &handle)?;
     app.find(found);
+    // After a crash, `ffmpeg` may still need some time for the last one.
+    for id in recorded {
+        app.find(vec![id]);
+    }
     // Last, so that nobody reaches a daemon that cannot start.
     let listener = socket::listen(session, &handle)?;
 
@@ -434,9 +438,12 @@ impl App {
                 self.cards.finish(card, Action::Save, error, now)
             }
             (Task::Find, Some(Output::Found(found, damaged))) => {
-                let wanted = std::mem::take(&mut self.finding);
-                self.damaged = damaged;
-                self.damaged.retain(|id| wanted.contains(id));
+                let wanted = self.finding.clone();
+                let is_done =
+                    |id: &CardId| damaged.contains(id) || found.iter().any(|f| f.id == *id);
+                self.finding.retain(|id| !is_done(id));
+                self.damaged
+                    .extend(damaged.into_iter().filter(|id| wanted.contains(id)));
                 self.show_found(found, &wanted);
                 Vec::new()
             }
@@ -566,7 +573,7 @@ impl App {
         if ids.is_empty() {
             return;
         }
-        self.finding.clone_from(&ids);
+        self.finding.extend(&ids);
         let (folder, recordings) = (self.folder.clone(), self.recordings.clone());
         let scale = self.wayland.largest_scale();
         self.begin(Task::Find, move || {

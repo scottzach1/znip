@@ -56,7 +56,7 @@ close_after_use = true    # after Copy, Save, or dropping it on a program
 
 [recording]
 directory = "~/Videos/Recordings"
-fps = 30                  # up to 60
+fps = 30                  # at most, up to 60
 ```
 
 Validation rules:
@@ -110,9 +110,10 @@ Window capture and window picking currently require [zbspwm](https://github.com/
 - Sandboxed applications (such as Flatpak) may not be able to open a dragged file URI from `$XDG_RUNTIME_DIR`. Applications that accept `image/png` drops still receive the image directly.
 - Chrome running under XWayland ignores dragged cards. Native Wayland Chrome and Firefox (under Wayland or XWayland) work.
 - Recordings have no sound and no camera picture, and cannot be paused.
-- A recording is a fixed part of one monitor. It does not follow a window that moves, and shows what covers it. If the monitor changes its size or is unplugged, the recording ends and is kept.
+- A recording is a fixed part of one monitor. It does not follow a window that moves, and shows what covers it. If the monitor changes its size or scale, or is unplugged, the recording ends and is kept.
 - While recording, cards are hidden on that monitor if they could be in the recording.
-- A region that fills the monitor has no control on the screen; run `znip record` again to stop.
+- The control is below, above or next to the region. If there is no room for it, such as with a single window that fills the screen, run `znip record` again to stop.
+- `recording.fps` is the most that a video has. It has fewer frames where nothing changes, which a few video editors do not handle well.
 - A video has an even number of pixels in both directions, so up to one row and one column at the edge are left out.
 - A recording stops when less than 1 GB is free on the disk.
 - If znip crashes while recording, the recording is usually still complete. If the computer does, it is lost.

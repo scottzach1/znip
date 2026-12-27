@@ -2,13 +2,12 @@
 //! that may, so that nothing else can run what an app id or a path says.
 
 use crate::session::Session;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use znip_core::geometry::Size;
 
 /// Starts a daemon that outlives this command and its terminal.
 pub fn daemon(session: &Session) -> Result<Child, String> {
@@ -51,15 +50,17 @@ pub fn has_encoder() -> bool {
     std::env::split_paths(&folders).any(|folder| folder.join("ffmpeg").is_file())
 }
 
-/// Starts to make an H.264 video from the frames written to it, with 3 bytes for each pixel
-/// and nothing between them. The end of its input ends it, also when znip crashes.
-pub fn encoder(to: &Path, size: Size, rate: u32) -> Result<Child, String> {
-    let Size { width, height } = size;
+/// Starts to make an H.264 video from the frames written to it, as `matroska` has them. The
+/// end of its input ends it, also when znip crashes. `file` is the same as `to`, and locked
+/// until it has ended.
+pub fn encoder(to: &Path, file: File) -> Result<Child, String> {
     Command::new("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-n"])
-        .args(["-f", "rawvideo", "-pixel_format", "rgb24"])
-        .args(["-video_size", &format!("{width}x{height}")])
-        .args(["-framerate", &rate.to_string(), "-i", "pipe:0"])
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        // There is nothing to find out about the input, so it need not collect some first.
+        .args(["-probesize", "32", "-analyzeduration", "0"])
+        .args(["-f", "matroska", "-i", "pipe:0"])
+        // The times stay as they are, in milliseconds.
+        .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000"])
         // The colours of nearly all videos. Players guess others if nothing says so.
         .args([
             "-vf",
@@ -69,14 +70,17 @@ pub fn encoder(to: &Path, size: Size, rate: u32) -> Result<Child, String> {
         .args(["-color_primaries", "bt709", "-color_trc", "bt709"])
         // Fast enough for a large monitor. Text stays sharp.
         .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"])
+        // Each after the one before, as the last would get a wrong length otherwise.
+        .args(["-bf", "0"])
         // Every two seconds a place to jump to.
-        .args(["-g", &(2 * rate).to_string()])
+        .args(["-force_key_frames", "expr:gte(t,n_forced*2)"])
         // Lets a browser play it before it has everything.
         .args(["-movflags", "+faststart", "-f", "mp4"])
         .arg(to)
         .current_dir("/")
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        // It says nothing there, but so it has the lock.
+        .stdout(file)
         .stderr(Stdio::piped())
         .process_group(0)
         .spawn()

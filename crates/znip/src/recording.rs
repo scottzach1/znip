@@ -1,8 +1,8 @@
 //! Recording a part of a monitor, from the frames of the compositor to a card.
 //!
-//! The compositor only sends a frame when something has changed. A worker has the clock: it
-//! writes the newest one to `ffmpeg` as often as the video needs. If it cannot keep up, there
-//! is no memory left for new frames, and so the video has fewer of them but the right length.
+//! The compositor only sends a frame when something has changed. A worker writes each of them
+//! to `ffmpeg` with its time. If that cannot keep up, there is no memory left for new frames,
+//! and so the video has fewer of them, but each at the right time.
 
 use crate::capture::{Capture, Pixels, Progress};
 use crate::daemon::{App, Output, Task};
@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use wayland_client::Proxy;
 use znip_core::cards::{self, Action, CardId};
 use znip_core::geometry::{Rect, Size};
+use znip_core::matroska;
 use znip_core::message::Failure;
 use znip_core::picture::Picture;
 use znip_core::recording;
@@ -36,6 +37,10 @@ const MAX_HELD: usize = 3;
 /// How much earlier than needed to ask for a frame, as it comes with the next one that the
 /// monitor shows. Half of the time between two of them, for most monitors.
 const EARLY: Duration = Duration::from_millis(8);
+/// After how long a frame is written again when nothing changes. What a crash could cut off.
+const REPEAT: Duration = Duration::from_secs(1);
+
+const CHANGED: &str = "the recording ended: the monitor has changed";
 
 /// What a command wants from a recording.
 pub struct Order {
@@ -196,7 +201,7 @@ impl App {
             Some(running) if running.size != size => {
                 // The area is somewhere else now, and a video has only one size.
                 self.stop_recording();
-                programs::notify("the recording ended: the monitor has changed");
+                programs::notify(CHANGED);
                 return Ok(());
             }
             Some(_) => {}
@@ -268,7 +273,7 @@ impl App {
         };
         let mut about = recording.order.about.clone();
         about.video = Some(video);
-        let mut encoder = programs::encoder(&folder.video(id), size_of_video, rate)?;
+        let mut encoder = programs::encoder(&folder.video(id), folder.begin_video(id)?)?;
         let to = encoder.stdin.take().ok_or("ffmpeg has no input")?;
         let (worker, news) = mpsc::channel();
         let scale = self.wayland.largest_scale();
@@ -301,9 +306,9 @@ impl App {
             let finish = || {
                 // It knows better than the one that could not write to it any more.
                 ended.map_err(|error| format!("ffmpeg failed: {error}"))?;
-                let (frames, thumbnail) =
+                let (milliseconds, thumbnail) =
                     written.map_err(|_| "writing the recording crashed")??;
-                let seconds = frames.div_ceil(rate.into());
+                let seconds = milliseconds.div_ceil(1000);
                 let seconds = u32::try_from(seconds).unwrap_or(u32::MAX);
                 about.video = Some(Video {
                     seconds: Some(seconds),
@@ -426,8 +431,20 @@ impl App {
 
     /// Whether the surface is around the recording.
     pub fn on_record_configured(&mut self, layer: &LayerSurface, size: Size) -> bool {
-        let view = self.recording.as_mut().map(|r| &mut r.view);
-        view.is_some_and(|view| view.configured(&self.wayland, layer, size))
+        let Some(recording) = &mut self.recording else {
+            return false;
+        };
+        if !recording.view.is_on(layer) {
+            return false;
+        }
+        if size == recording.place.surface {
+            recording.view.configured(&self.wayland, size);
+        } else {
+            // With another scale, the frame would now be somewhere else, maybe in the area.
+            self.stop_recording();
+            programs::notify(CHANGED);
+        }
+        true
     }
 
     /// Follows the pointer on the control.
@@ -452,51 +469,50 @@ struct Writer {
 }
 
 impl Writer {
-    /// Returns how many frames there are, and what `keep` has made of the first.
+    /// Returns how many milliseconds there are, and what `keep` has made of the first frame.
     fn write<T>(
         mut self,
         keep: impl FnOnce(&Picture) -> Result<T, String>,
         give_back: impl Fn(Pixels),
     ) -> Result<(u64, T), String> {
-        let (mut keep, mut kept) = (Some(keep), None);
-        let mut picture = Picture {
-            size: Size::default(),
-            rgb: Vec::new(),
+        let first = match self.news.recv() {
+            Ok(News::Frame(pixels, _)) => pixels,
+            _ => return Err("nothing was recorded".into()),
         };
-        let mut written = 0;
-        let pause = Duration::from_secs(1) / self.rate;
+        let read = |mut pixels: Pixels| {
+            let picture = pixels.read_part(self.part);
+            give_back(pixels);
+            picture
+        };
+        let mut picture = read(first)?;
+        let kept = keep(&picture)?;
+        let mut put = |bytes: &[u8]| {
+            let done = self.to.write_all(bytes);
+            done.map_err(|error| format!("cannot write to ffmpeg: {error}"))
+        };
+        put(&matroska::start(picture.size, self.rate))?;
+        let mut time = 0;
         loop {
-            let news = self.news.recv_timeout(pause);
+            put(&matroska::before_frame(time, picture.rgb.len()))?;
+            put(&picture.rgb)?;
+            let news = self.news.recv_timeout(REPEAT);
             let is_end = matches!(news, Ok(News::End(_)) | Err(RecvTimeoutError::Disconnected));
-            let (until, next) = match news {
-                Ok(News::Frame(mut pixels, at)) => {
-                    let next = pixels.read_part(self.part);
-                    give_back(pixels);
-                    (at, Some(next?))
+            let at = match news {
+                Ok(News::Frame(pixels, at)) => {
+                    picture = read(pixels)?;
+                    at
                 }
-                Ok(News::End(at)) => (at, None),
-                Err(_) => (Instant::now(), None),
+                Ok(News::End(at)) => at,
+                Err(_) => Instant::now(),
             };
-            let since = until.saturating_duration_since(self.began);
-            let mut due = recording::frames(since.as_micros(), self.rate);
+            let since = at.saturating_duration_since(self.began).as_millis();
+            // Each has to be later than the one before.
+            time = u64::try_from(since).unwrap_or(u64::MAX).max(time + 1);
             if is_end {
-                due = due.max(1);
-            }
-            // The one before stays until the next has its turn.
-            while !picture.rgb.is_empty() && written < due {
-                let done = self.to.write_all(&picture.rgb);
-                done.map_err(|error| format!("cannot write to ffmpeg: {error}"))?;
-                written += 1;
-            }
-            if let Some(next) = next {
-                if let Some(keep) = keep.take() {
-                    kept = Some(keep(&next)?);
-                }
-                picture = next;
-            }
-            if is_end {
-                let kept = kept.ok_or("nothing was recorded")?;
-                return Ok((written, kept));
+                // The last one stays until here.
+                put(&matroska::before_frame(time, picture.rgb.len()))?;
+                put(&picture.rgb)?;
+                return Ok((time, kept));
             }
         }
     }

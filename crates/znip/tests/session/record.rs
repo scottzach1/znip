@@ -3,6 +3,7 @@
 use crate::picture::{BLUE, GREEN, Picture, RED, WHITE, is_dark, read};
 use crate::sway::{FIRST, Finished, Started, Sway, wait_for};
 use crate::zbspwm::placements;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -16,8 +17,14 @@ fn select(sway: &mut Sway, options: &str) -> Started {
 
 /// Records 200 by 100 pixels in the middle, half of them red and half green.
 fn record(sway: &mut Sway, options: &str) -> Started {
+    record_with(sway, |sway| select(sway, options))
+}
+
+/// The same with a command that has started to select, or is about to.
+fn record_with(sway: &mut Sway, select: impl FnOnce(&mut Sway) -> Started) -> Started {
     let count = videos(sway).len();
-    let command = select(sway, options);
+    let command = select(sway);
+    wait_for("dark screen", || is_dark(sway.look().at(20, 20)));
     sway.mouse(&[
         "move 220 50",
         "press",
@@ -59,7 +66,18 @@ fn frames(video: &Path) -> Vec<Picture> {
         let mut command = Command::new(program);
         let command = command.args(["-v", "error"]).args(options).arg(video);
         command.args(if program == "ffmpeg" {
-            &["-f", "rawvideo", "-pix_fmt", "rgb24", "-"][..]
+            // At a constant rate, though the file only has a frame where something changes.
+            &[
+                "-fps_mode",
+                "cfr",
+                "-r",
+                "30",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-",
+            ][..]
         } else {
             &[]
         });
@@ -67,11 +85,11 @@ fn frames(video: &Path) -> Vec<Picture> {
         assert!(output.status.success(), "{output:?}");
         output.stdout
     };
-    let about = "stream=codec_name,width,height,pix_fmt,color_space,r_frame_rate";
+    let about = "stream=codec_name,width,height,pix_fmt,color_space";
     let options = ["-show_entries", about, "-of", "default=nk=1:nw=1"];
     let about = String::from_utf8(run("ffprobe", &options)).unwrap();
     let about: Vec<_> = about.lines().collect();
-    let ["h264", width, height, "yuv420p", "bt709", "30/1"] = about[..] else {
+    let ["h264", width, height, "yuv420p", "bt709"] = about[..] else {
         panic!("{about:?}");
     };
     let (width, height) = (width.parse().unwrap(), height.parse().unwrap());
@@ -84,12 +102,6 @@ fn frames(video: &Path) -> Vec<Picture> {
             rgb: rgb.to_vec(),
         })
         .collect()
-}
-
-/// Whether `ffmpeg` has written the end of the file.
-fn is_complete(video: &Path) -> bool {
-    let file = std::fs::read(video).unwrap();
-    file.windows(4).any(|part| part == b"moov") && !file.ends_with(&[0; 8])
 }
 
 /// Compression changes the colours a little.
@@ -248,24 +260,68 @@ fn the_end_of_the_command_or_of_znip_keeps_the_recording() {
     let command = record(&mut sway, "");
     sway.znip("quit").succeeds();
     command.done().succeeds();
-    // After a crash, `ffmpeg` still finishes its file.
+    assert_eq!(videos(&sway).len(), 2);
+    for video in videos(&sway) {
+        assert!(!frames(&video).is_empty());
+        assert_eq!(video.metadata().unwrap().mode() & 0o777, 0o600);
+    }
+    sway.znip("clear").succeeds();
+    assert!(sway.recorded_nothing());
+    // After a crash, `ffmpeg` still finishes its file, which may take longer than the restart.
+    sway.replace_program(
+        "ffmpeg",
+        "(cat; sleep 1) | PATH=${PATH#*:} exec ffmpeg \"$@\"",
+    );
     let command = record(&mut sway, "");
     // Or the command would take it for one that was just about to end, and ask the next.
     std::thread::sleep(Duration::from_millis(600));
     sway.kill_daemon();
     command.done().fails(1, "ended before it was done");
-    assert_eq!(videos(&sway).len(), 3);
-    wait_for("end of ffmpeg", || {
-        videos(&sway).iter().all(|video| is_complete(video))
-    });
     sway.start_daemon();
-    // Three cards need more room than there is, so only two of them show.
-    wait_for("cards", || sway.look().at(40, 240) == RED);
-    for video in videos(&sway) {
-        assert!(!frames(&video).is_empty());
+    assert_eq!(sway.look().at(40, 240), BLUE);
+    wait_for("card", || sway.look().at(40, 240) == RED);
+    let [video] = &videos(&sway)[..] else {
+        panic!("{:?}", videos(&sway));
+    };
+    assert!(!frames(video).is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_hotkey_hit_twice_starts_one_recording() {
+    let mut sway = Sway::with_window("move 10 10");
+    sway.start_daemon();
+    // Both come before there is anything to select.
+    let _silent = sway.stand_in_silently();
+    let command = record_with(&mut sway, |sway| {
+        let command = sway.start_znip("record --save");
+        std::thread::sleep(Duration::from_millis(50));
+        let second = sway.start_znip("record --save");
+        second.done().fails(1, "being selected already");
+        command
+    });
+    // Nothing else covers the screen.
+    assert_eq!(sway.look().at(20, 20), RED);
+    let output = stop(&sway, command).succeeds();
+    assert!(!frames(Path::new(output.trim_end())).is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_monitor_that_changes_ends_the_recording() {
+    let mut sway = Sway::with_window("move 10 10");
+    for change in ["scale 2", "mode --custom 800x600"] {
+        let command = record(&mut sway, "--save");
+        sway.tell(&format!("output {FIRST} {change}"));
+        let output = command.done().succeeds();
+        let frames = frames(Path::new(output.trim_end()));
+        assert_eq!((frames[0].width, frames[0].height), (200, 100));
+        wait_for("notification", || {
+            sway.notifications().contains("the monitor has changed")
+        });
+        sway.tell(&format!("output {FIRST} scale 1 mode --custom 641x360"));
+        sway.wait_for_size(641, 360);
     }
-    sway.znip("clear").succeeds();
-    assert!(sway.recorded_nothing());
 }
 
 #[test]

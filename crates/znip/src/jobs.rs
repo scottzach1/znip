@@ -92,6 +92,8 @@ struct Freeze {
     pixels: Option<Pixels>,
 }
 
+const SELECTING: &str = "something is being selected already";
+
 /// A picture, and what its card shows of it.
 pub struct Shot {
     pub picture: Picture,
@@ -117,16 +119,25 @@ impl App {
     /// Takes a capture that a command asks for.
     pub fn enqueue(&mut self, client: Client, capture: message::Capture) {
         if self.select_view().is_some() {
-            client.fail("something is being selected already");
+            client.fail(SELECTING);
         } else if capture.target == Target::Record && self.recording.is_some() {
             self.stop_recording();
             client.reply(Ok(Done::default()));
+        } else if capture.target == Target::Record && self.will_record() {
+            // Such as from a hotkey that was hit twice. There can only be one.
+            client.fail(SELECTING);
         } else if self.waiting.len() >= MAX_WAITING {
             client.fail("too many captures are waiting");
         } else {
             self.waiting.push_back((client, capture));
             self.next();
         }
+    }
+
+    /// Whether a recording is about to be selected.
+    fn will_record(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.is_video)
+            || (self.waiting.iter()).any(|(_, capture)| capture.target == Target::Record)
     }
 
     /// Starts captures until one is under way or none are left. With too many pictures

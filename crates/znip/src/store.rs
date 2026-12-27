@@ -105,6 +105,17 @@ impl Folder {
         self.0.join(format!("{id}.mp4"))
     }
 
+    /// Makes the file for a recording, for you alone, and locks it.
+    pub fn begin_video(&self, id: CardId) -> Result<File, String> {
+        let mut options = OpenOptions::new();
+        let options = options.write(true).create_new(true).mode(0o600);
+        let file = options.open(self.video(id)).and_then(|file| {
+            file.lock()?;
+            Ok(file)
+        });
+        file.map_err(|error| format!("cannot make a file for the recording: {error}"))
+    }
+
     /// Fails if the disk with this folder is nearly full.
     pub fn check_disk(&self) -> Result<(), String> {
         let found = rustix::fs::statvfs(&self.0);
@@ -282,10 +293,11 @@ impl Folder {
     }
 }
 
-/// Whether an MP4 file has its index. That is only written at the end, and nothing can
+/// Waits until `ffmpeg` has ended, and tells whether an MP4 file has its index. That is only written at the end, and nothing can
 /// play the file without it.
 pub fn is_complete(video: &Path) -> std::io::Result<bool> {
     let mut file = File::open(video)?;
+    file.lock_shared()?;
     loop {
         // A box has its size and kind at the start, and a large one another size after it.
         let mut start = [0; 16];

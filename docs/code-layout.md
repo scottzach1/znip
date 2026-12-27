@@ -16,7 +16,8 @@ crates/core/src/          pure logic: no Wayland, sockets, files, processes, or 
   bspwm.rs                zbspwm wire queries and JSON response parsers
   windows.rs              hit-testing, drag-to-window snapping, and occlusion math
   waiting.rs              waiting capture metadata, 500 MB room check, and free disk check
-  recording.rs            frame timing, and the frame and control around a recording
+  recording.rs            the frame and control around a recording, and its time as text
+  matroska.rs             the stream of frames with times that ffmpeg reads
 
 crates/znip/src/
   main.rs                 CLI entry point and daemon dispatch
