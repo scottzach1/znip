@@ -6,6 +6,7 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 license = "BSD-2-Clause"
+repository = "https://github.com/scottzach1/znip"
 
 [workspace.dependencies]
 # Without a clock or time zones, which only the znip crate needs.

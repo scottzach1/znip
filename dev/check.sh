@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs every check that CI runs, in parallel. Usage: dev/check.sh [BASE]
-# BASE is the commit or branch to compare commit messages with.
+# Runs every check that CI runs, in parallel. Usage: dev/check.sh [BASE [CHECK...]]
+# BASE is the commit or branch to compare commit messages with. With names of checks, it
+# runs only those.
 # The checks are called through the list below.
 # shellcheck disable=SC2329
 set -uo pipefail
@@ -14,10 +15,8 @@ rustc --version >/dev/null || exit 1
 logs=$(mktemp -d)
 trap 'rm -r "$logs"' EXIT
 
-code() {
-	cargo clippy --quiet --all-targets --locked -- -D warnings &&
-		cargo test --quiet --locked
-}
+lint() { cargo clippy --quiet --all-targets --locked -- -D warnings; }
+tests() { cargo test --quiet --locked; }
 # znip in a headless Sway. Only CI has to have one.
 session() {
 	if [ -z "${CI:-}" ] && ! { command -v sway && command -v grim && command -v wl-paste; } >/dev/null; then
@@ -45,7 +44,10 @@ commits() {
 	done
 }
 
-checks=(code session format rules dependencies scripts workflows leaks live_secrets commits)
+checks=(lint tests session format rules dependencies scripts workflows leaks live_secrets commits)
+if [ "$#" -gt 1 ]; then
+	checks=("${@:2}")
+fi
 pids=()
 for check in "${checks[@]}"; do
 	"$check" >"$logs/$check" 2>&1 &
