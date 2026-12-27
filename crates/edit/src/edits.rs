@@ -181,9 +181,11 @@ impl Edits {
 
     /// To change it.
     fn text(&mut self) -> Option<&mut String> {
-        self.has_changed = true;
         match &mut self.active.as_mut()?.shape {
-            Shape::Text(_, text) => Some(text),
+            Shape::Text(_, text) => {
+                self.has_changed = true;
+                Some(text)
+            }
             _ => None,
         }
     }
@@ -191,22 +193,27 @@ impl Edits {
     /// Keeps what is being drawn or typed, unless there is nothing to see of it.
     pub fn finish(&mut self) {
         self.start = None;
-        self.has_changed = true;
-        if let Some(edit) = self.active.take().filter(Edit::is_visible) {
-            self.finished.push(edit);
+        if let Some(edit) = self.active.take() {
+            self.has_changed = true;
+            if edit.is_visible() {
+                self.finished.push(edit);
+            }
         }
     }
 
     /// Drops what is being drawn or typed. Returns whether there was anything.
     pub fn cancel(&mut self) -> bool {
         self.start = None;
-        self.has_changed = true;
-        self.active.take().is_some()
+        let was_active = self.active.take().is_some();
+        self.has_changed |= was_active;
+        was_active
     }
 
     /// Takes back the last step. Returns whether there was any.
     pub fn undo(&mut self) -> bool {
-        self.cancel() || self.finished.pop().is_some()
+        let has_undone = self.cancel() || self.finished.pop().is_some();
+        self.has_changed |= has_undone;
+        has_undone
     }
 
     fn edit(&self, shape: Shape) -> Edit {
@@ -322,6 +329,43 @@ mod tests {
         edits.write("  ");
         edits.choose(Tool::Arrow);
         assert_eq!(edits.finished().len(), 1);
+    }
+
+    #[test]
+    fn only_what_can_be_seen_is_a_change() {
+        let mut edits = edits();
+        assert!(edits.take_change());
+        edits.choose(Tool::Arrow);
+        edits.write("no");
+        edits.delete_letter();
+        edits.finish();
+        assert!(!edits.cancel() && !edits.undo());
+        edits.press(at(10.0, 10.0));
+        edits.release();
+        assert!(!edits.take_change());
+        edits.press(at(10.0, 10.0));
+        edits.drag(at(90.0, 90.0));
+        assert!(edits.take_change());
+        edits.release();
+        assert!(edits.take_change());
+        edits.undo();
+        assert!(edits.take_change());
+        // One that is too short was in sight until now.
+        edits.press(at(10.0, 10.0));
+        edits.drag(at(11.0, 10.0));
+        assert!(edits.take_change());
+        edits.release();
+        assert!(edits.take_change());
+        assert!(edits.finished().is_empty());
+        edits.choose(Tool::Text);
+        edits.press(at(10.0, 10.0));
+        assert!(edits.take_change());
+        edits.write("a");
+        assert!(edits.take_change());
+        edits.delete_letter();
+        assert!(edits.take_change());
+        edits.cancel();
+        assert!(edits.take_change());
     }
 
     #[test]
