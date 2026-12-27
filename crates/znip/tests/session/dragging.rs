@@ -97,10 +97,17 @@ fn a_program_that_hangs_does_not_block_other_drags() {
         folder.unwrap().count()
     };
     wait_for("second drag", || copies(&sway) == 2);
+    // Once it is over the window, the compositor cancels the first one, so its card can be
+    // used again. The file is there a moment before the drag begins, so one move could be
+    // too early.
+    let mut x = 420;
+    wait_for("first card", || {
+        x = 850 - x;
+        sway.mouse(&[&format!("move {x} 120")]);
+        has_second(&sway)
+    });
     sway.mouse(&["release"]);
     wait_for("the end of the second drag", || copies(&sway) == 1);
-    // The compositor has cancelled the first one, so its card can be used again.
-    wait_for("first card", || has_second(&sway));
     assert_eq!(sway.kept().len(), 5);
     sway.signal_window("-CONT");
     wait_for("end of the first drop", || sway.dropped().is_some());
