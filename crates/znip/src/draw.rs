@@ -38,9 +38,29 @@ pub fn cards(
         if let Some(picture) = pictures.get(&place.id) {
             draw_picture(&mut target, picture, place, scale, &mask)?;
         }
-        if let Some((id, button)) = hover
-            && id == place.id
-        {
+        let hovered = hover.filter(|(id, _)| *id == place.id);
+        if hovered.is_some() || place.is_editing {
+            let shade = rounded(rect(place.rect)?, RADIUS)?;
+            target.fill_path(&shade, &paint(0, 120), FillRule::Winding, zoom, None);
+        }
+        if place.is_editing {
+            // Says where the picture is.
+            let middle = zoom
+                .pre_translate(
+                    place.rect.x as f32 + place.rect.width as f32 / 2.0,
+                    place.rect.y as f32 + place.rect.height as f32 / 2.0,
+                )
+                .pre_scale(1.8, 1.8);
+            let stroke = icon_stroke();
+            target.stroke_path(
+                &icon(Action::Edit)?,
+                &paint(255, 255),
+                &stroke,
+                middle,
+                None,
+            );
+        }
+        if let Some((_, button)) = hovered {
             buttons(&mut target, place, button, zoom)?;
         }
         let edge = Stroke {
@@ -115,9 +135,7 @@ fn buttons(
     hovered: Option<Action>,
     zoom: Transform,
 ) -> Option<()> {
-    let shade = rounded(rect(place.rect)?, RADIUS)?;
-    target.fill_path(&shade, &paint(0, 120), FillRule::Winding, zoom, None);
-    for action in [Action::Copy, Action::Save, Action::Close] {
+    for &action in place.actions() {
         let button = rect(place.button(action))?;
         let radius = button.width() / 2.0;
         let (x, y) = (button.x() + radius, button.y() + radius);
@@ -125,17 +143,21 @@ fn buttons(
         let is_hovered = hovered == Some(action);
         let light = if is_hovered { 255 } else { 215 };
         target.fill_path(&circle, &paint(light, 255), FillRule::Winding, zoom, None);
-        let stroke = Stroke {
-            width: 1.8,
-            line_cap: LineCap::Round,
-            line_join: LineJoin::Round,
-            ..Default::default()
-        };
+        let stroke = icon_stroke();
         // Drawn around the middle of the button.
         let zoom = zoom.pre_translate(x, y);
         target.stroke_path(&icon(action)?, &paint(30, 255), &stroke, zoom, None);
     }
     Some(())
+}
+
+fn icon_stroke() -> Stroke {
+    Stroke {
+        width: 1.8,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Default::default()
+    }
 }
 
 fn icon(action: Action) -> Option<Path> {
@@ -154,6 +176,18 @@ fn icon(action: Action) -> Option<Path> {
         Action::Close => {
             line(&[(-4.0, -4.0), (4.0, 4.0)]);
             line(&[(4.0, -4.0), (-4.0, 4.0)]);
+        }
+        // A pencil, with its tip at the bottom left.
+        Action::Edit => {
+            line(&[
+                (-5.5, 5.5),
+                (-4.8, 2.2),
+                (2.6, -5.2),
+                (5.2, -2.6),
+                (-2.2, 4.8),
+                (-5.5, 5.5),
+            ]);
+            line(&[(0.8, -3.4), (3.4, -0.8)]);
         }
         // An arrow down into a tray.
         Action::Save => {

@@ -11,6 +11,9 @@ use znip_core::picture::Picture;
 use znip_core::waiting::{self, Waiting};
 
 /// Enough for every id to have others after it.
+/// The device and number of a file.
+pub type Version = (u64, u64);
+
 const MAX_ID: CardId = 1 << 60;
 
 /// The folder for captures that wait, each with a PNG and a JSON file. A capture is only
@@ -37,9 +40,14 @@ impl Folder {
         for entry in fs::read_dir(&folder.0).map_err(error)?.flatten() {
             let path = entry.path();
             let ending = path.extension().and_then(|ending| ending.to_str());
+            // An editor may still be writing the result for a capture that is there.
             let is_unfinished = match ending {
-                Some("part") => true,
-                Some("json") => !path.with_extension("png").exists(),
+                Some("part" | "json" | "edit") => {
+                    let name = path.file_name().and_then(|name| name.to_str());
+                    let (id, kind) = name.and_then(|name| name.split_once('.')).unzip();
+                    let picture = id.map(|id| path.with_file_name(format!("{id}.png")));
+                    kind == Some("part") || picture.is_none_or(|picture| !picture.exists())
+                }
                 _ => false,
             };
             if is_unfinished && let Err(error) = fs::remove_file(path) {
@@ -68,6 +76,17 @@ impl Folder {
         let entries = fs::read_dir(&self.0).into_iter().flatten().flatten();
         let sizes = entries.filter_map(|entry| entry.metadata().ok());
         waiting::check_room(sizes.map(|found| found.len()).sum())
+    }
+
+    /// Where the editor puts its result.
+    pub fn result(&self, id: CardId) -> PathBuf {
+        self.0.join(format!("{id}.edit"))
+    }
+
+    /// Lets the result of the editor take the place of the capture.
+    pub fn replace(&self, id: CardId) -> Result<(), String> {
+        fs::rename(self.result(id), self.picture(id))
+            .map_err(|error| format!("cannot keep the edited capture: {error}"))
     }
 
     pub fn picture(&self, id: CardId) -> PathBuf {
@@ -114,10 +133,35 @@ impl Folder {
         Ok((znip_png::read(BufReader::new(file))?, about()))
     }
 
+    /// Which result of the editor is there, as another can take its place at any time.
+    pub fn result_version(&self, id: CardId) -> Option<Version> {
+        let found = fs::symlink_metadata(self.result(id)).ok()?;
+        Some((found.dev(), found.ino()))
+    }
+
+    /// Reads one result of the editor.
+    pub fn read_result(&self, id: CardId, version: Version) -> Result<Picture, String> {
+        let path = self.result(id);
+        // Opening a pipe would wait without end.
+        let is_file = fs::symlink_metadata(&path).is_ok_and(|found| found.is_file());
+        let read = || {
+            if !is_file {
+                return Err("it is not a file".into());
+            }
+            let file = File::open(path).map_err(|error| error.to_string())?;
+            let found = file.metadata().map_err(|error| error.to_string())?;
+            if (found.dev(), found.ino()) != version {
+                return Err("there is a newer one".into());
+            }
+            znip_png::read(BufReader::new(file))
+        };
+        read().map_err(|error| format!("cannot use the edited capture: {error}"))
+    }
+
     /// Deletes a capture, which may be there or not.
     pub fn remove(&self, id: CardId) {
         // The picture first, as the rest means nothing without it.
-        for path in [self.picture(id), self.about(id)] {
+        for path in [self.picture(id), self.about(id), self.result(id)] {
             match fs::remove_file(path) {
                 Err(error) if error.kind() != ErrorKind::NotFound => {
                     log(&format!("cannot delete a capture: {error}"));
@@ -302,6 +346,12 @@ mod tests {
         fs::write(dir.join("5.part"), "x").unwrap();
         fs::write(dir.join("6.json"), "x").unwrap();
         fs::write(dir.join("7.png"), "x").unwrap();
+        // Results of the editor: done, damaged, unfinished, and for a capture that is gone.
+        fs::copy(folder.picture(12), folder.result(9)).unwrap();
+        fs::write(folder.result(12), "x").unwrap();
+        fs::write(dir.join("101.edit.7.part"), "x").unwrap();
+        fs::write(folder.result(8), "x").unwrap();
+        fs::write(dir.join("8.edit.7.part"), "x").unwrap();
         fs::write(folder.about(9), "{").unwrap();
 
         let folder = Folder::open(dir.clone()).unwrap();
@@ -311,7 +361,19 @@ mod tests {
         assert_eq!(folder.read(12), Ok((picture, Some(about))));
         let mode = fs::metadata(folder.picture(12)).unwrap().mode();
         assert_eq!(mode & 0o777, 0o600);
-        assert_eq!(files(), 7);
+        assert_eq!(files(), 10);
+        // Whether they can be used is seen before they replace anything.
+        let read = |id| folder.read_result(id, folder.result_version(id).unwrap_or_default());
+        assert_eq!(read(9), Ok(folder.read(9).unwrap().0));
+        assert!(read(12).is_err() && read(101).is_err());
+        symlink(folder.picture(9), folder.result(101)).unwrap();
+        assert!(read(101).is_err());
+        // Another result that has come meanwhile.
+        let version = folder.result_version(9).unwrap();
+        fs::copy(folder.picture(9), dir.join("new")).unwrap();
+        fs::rename(dir.join("new"), folder.result(9)).unwrap();
+        assert!(folder.read_result(9, version).is_err() && read(9).is_ok());
+        fs::remove_file(dir.join("101.edit.7.part")).unwrap();
         for id in [7, 9, 12, 101, 500] {
             folder.remove(id);
         }

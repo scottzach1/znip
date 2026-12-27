@@ -10,6 +10,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use znip_core::message::{self, Failure, Reply, Request};
@@ -142,6 +143,46 @@ pub fn report(error: &str) {
         return;
     }
     notify(error);
+}
+
+/// Opens the editor for a capture. The first thing that it reads tells it to close.
+pub fn edit(capture: &Path, result: &Path, socket: &Path) -> Result<Child, String> {
+    let error = |error: std::io::Error| format!("cannot start znip-edit: {error}");
+    // Next to this program, so that both are from the same version.
+    let program = std::env::current_exe().map_err(error)?;
+    Command::new(program.with_file_name("znip-edit"))
+        .args([capture, result, socket])
+        .current_dir("/")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        // Libraries could write without end into the log.
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(error)
+}
+
+/// Waits for the editor. The error is the last thing it said.
+pub fn wait_for_editor(mut editor: Child) -> Result<(), String> {
+    let mut said = Vec::new();
+    if let Some(mut stderr) = editor.stderr.take() {
+        let mut part = [0; 4096];
+        while let Ok(length @ 1..) = stderr.read(&mut part) {
+            said.extend_from_slice(&part[..length]);
+            // Only the end counts, and there is no limit to it all.
+            said.drain(..said.len().saturating_sub(part.len()));
+        }
+    }
+    #[expect(clippy::disallowed_methods, reason = "it has its own thread")]
+    let ended = editor.wait().map_err(|error| error.to_string())?;
+    // Done, or closed by the user.
+    if matches!(ended.code(), Some(0 | 3)) {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&said);
+    let last = said.lines().rev().find(|line| !line.trim().is_empty());
+    let last: String = last.map_or(ended.to_string(), |line| line.chars().take(300).collect());
+    Err(last)
 }
 
 /// Shows a failure in a notification.

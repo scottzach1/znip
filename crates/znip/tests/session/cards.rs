@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 const BLUE: [u8; 3] = [0, 0, 255];
 const RED: [u8; 3] = [255, 0, 0];
 
+/// The button of the editor, below its name.
+const DONE: (usize, usize) = (595, 37);
 /// The card of such a screen: 240 wide, 134 high, and 16 from the edges.
 const LEFT: usize = 16;
 const TOP: usize = 360 - 16 - 134;
@@ -53,6 +55,149 @@ fn close(sway: &mut Sway) {
 
 fn save(sway: &mut Sway) {
     click(sway, LEFT + 120 + 28, TOP + 67);
+}
+
+/// Opens the editor from the only card. It fills the screen, below the card.
+fn edit(sway: &mut Sway) {
+    wait_for("card", || has_first(sway));
+    rest(sway);
+    click(sway, LEFT + 240 - 20, TOP + 20);
+    wait_for("editor", || has_editor(sway));
+    sway.mouse(&["move 500 100"]);
+}
+
+fn has_editor(sway: &Sway) -> bool {
+    let [red, _, blue] = sway.look().at(DONE.0, DONE.1);
+    red < 50 && blue > 200
+}
+
+/// Leaves the first quarter, which is red, and says that this is all.
+fn crop(sway: &mut Sway) {
+    // Beside the card, which is above the lower left.
+    let shown = |sway: &Sway| sway.look().at(340, 280);
+    wait_for("picture", || shown(sway) == [255; 3]);
+    sway.mouse(&[
+        "move 5 57",
+        "press",
+        "move 200 150",
+        "move 320 206",
+        "release",
+    ]);
+    wait_for("crop", || shown(sway) == RED);
+    // Ctrl+Enter.
+    sway.mouse(&["control 28"]);
+}
+
+/// The last quarter of the card, which is white before.
+fn is_cropped(sway: &Sway) -> bool {
+    sway.look().at(LEFT + 200, TOP + 110) == RED
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn an_edited_capture_takes_the_place_of_the_first() {
+    let mut sway = open();
+    sway.znip("screen").succeeds();
+    edit(&mut sway);
+    // Meanwhile it can neither be saved nor edited twice.
+    rest(&mut sway);
+    save(&mut sway);
+    rest(&mut sway);
+    click(&mut sway, LEFT + 240 - 20, TOP + 20);
+    sway.mouse(&["move 500 100"]);
+    crop(&mut sway);
+    wait_for("edited card", || !has_editor(&sway) && is_cropped(&sway));
+    assert!(sway.saved().is_empty());
+    assert_eq!(sway.kept().len(), 2);
+    // Hides all of it, which keeps its size.
+    edit(&mut sway);
+    wait_for("picture", || sway.look().at(340, 280) == RED);
+    sway.mouse(&["key 35", "move 5 57", "press", "move 400 200"]);
+    sway.mouse(&["move 636 352", "release", "control 28"]);
+    let hidden = |sway: &Sway| sway.look().at(FIRST.0, FIRST.1) == [0; 3];
+    wait_for("hidden card", || !has_editor(&sway) && hidden(&sway));
+    sway.znip("clear").succeeds();
+    // Once more, but the second time without Done.
+    sway.znip("screen").succeeds();
+    edit(&mut sway);
+    crop(&mut sway);
+    wait_for("edited card", || !has_editor(&sway) && is_cropped(&sway));
+    edit(&mut sway);
+    sway.mouse(&["escape"]);
+    wait_for("end of the editor", || !has_editor(&sway));
+    rest(&mut sway);
+    save(&mut sway);
+    wait_for("saved file", || sway.kept().is_empty());
+    let saved = read(sway.saved()[0].to_str().unwrap());
+    assert!(saved.width.abs_diff(320) < 4 && saved.height.abs_diff(180) < 4);
+    assert_eq!(sway.notifications(), "");
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn closing_a_card_closes_its_editor() {
+    let mut sway = open();
+    sway.znip("screen").succeeds();
+    edit(&mut sway);
+    sway.znip("clear").succeeds();
+    wait_for("end of the editor", || !has_editor(&sway));
+    assert!(sway.kept().is_empty());
+    sway.znip("screen").succeeds();
+    edit(&mut sway);
+    rest(&mut sway);
+    close(&mut sway);
+    wait_for("end of the editor", || !has_editor(&sway));
+    assert!(sway.kept().is_empty());
+    assert_eq!(sway.notifications(), "");
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn an_editor_outlives_the_daemon() {
+    let mut sway = open();
+    sway.znip("screen").succeeds();
+    edit(&mut sway);
+    sway.znip("quit").succeeds();
+    // Any command starts another one, which knows nothing of the editor.
+    sway.znip("screen --output none").fails(1, "no monitor");
+    wait_for("card", || has_first(&sway));
+    crop(&mut sway);
+    wait_for("edited card", || !has_editor(&sway) && is_cropped(&sway));
+
+    // Its capture is gone, and it leaves the next one alone. Both are the first of a daemon.
+    sway.znip("clear").succeeds();
+    sway.znip("quit").succeeds();
+    sway.znip("screen").succeeds();
+    edit(&mut sway);
+    sway.znip("quit").succeeds();
+    sway.znip("clear").succeeds();
+    wait_for("nothing", || sway.kept().is_empty());
+    sway.znip("quit").succeeds();
+    sway.znip("screen").succeeds();
+    let picture = |sway: &Sway| {
+        let kept = sway.kept();
+        let name = kept.iter().find(|name| name.ends_with(".png")).unwrap();
+        std::fs::read(sway.waiting().join(name)).unwrap()
+    };
+    let before = picture(&sway);
+    crop(&mut sway);
+    wait_for("end of the editor", || !has_editor(&sway));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(sway.kept().len(), 2);
+    assert!(picture(&sway) == before);
+
+    // Without a daemon the next one finds it.
+    sway.znip("clear").succeeds();
+    sway.znip("screen").succeeds();
+    edit(&mut sway);
+    sway.znip("quit").succeeds();
+    wait_for("the end of the daemon", || sway.daemons() == 0);
+    crop(&mut sway);
+    wait_for("end of the editor", || !has_editor(&sway));
+    sway.znip("screen --output none").fails(1, "no monitor");
+    wait_for("edited card", || is_cropped(&sway));
+    assert_eq!(sway.kept().len(), 2);
+    assert!(!sway.notifications().contains("edit"));
 }
 
 #[test]
@@ -209,11 +354,19 @@ fn cards_come_back_after_a_crash() {
     sway.write_kept("1000.png", "damaged");
     sway.write_kept("1001.part", "unfinished");
     sway.write_kept("1002.json", "alone");
+    // Does not replace its capture, which is whole.
+    let kept = sway.kept();
+    let last = kept.iter().rfind(|name| name.ends_with(".png")).unwrap();
+    sway.write_kept(&last.replace("png", "edit"), "damaged");
     assert!(!has_first(&sway));
     // Any command starts a new one.
     sway.znip("screen --output none").fails(1, "no monitor");
     wait_for("both cards", || has_first(&sway) && has_second(&sway));
-    assert_eq!(sway.kept().len(), 5);
+    wait_for("the end of the result", || sway.kept().len() == 5);
+    assert!(
+        sway.notifications()
+            .contains("cannot use the edited capture")
+    );
     save(&mut sway);
     // The file is only complete once the capture no longer waits.
     wait_for("saved file", || sway.kept().len() == 3);

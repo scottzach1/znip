@@ -81,7 +81,7 @@ fn done_writes_what_was_edited() {
     // Its first row is as it was, and the last one is gone.
     assert_eq!(row(0), &old.rgb[..new.width * 3]);
     assert!(row(new.height - 1).iter().all(|&part| part == 0));
-    assert!(!unfinished(&to).exists());
+    assert!(!has_unfinished(&to));
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn keys_are_for_the_text_while_typing() {
     sway.tell("[app_id=znip-edit] kill");
     let is_done = editor.done().is_ok();
     assert_eq!(to.exists(), is_done);
-    assert!(!unfinished(&to).exists());
+    assert!(!has_unfinished(&to));
     if is_done {
         let (old, new) = (read(from.to_str().unwrap()), read(to.to_str().unwrap()));
         assert_eq!((new.width, new.height), (old.width, old.height));
@@ -112,10 +112,10 @@ fn keys_are_for_the_text_while_typing() {
     }
 }
 
-fn unfinished(to: &Path) -> PathBuf {
-    let mut name = to.as_os_str().to_owned();
-    name.push(".part");
-    name.into()
+fn has_unfinished(to: &Path) -> bool {
+    let files = std::fs::read_dir(to.parent().unwrap()).unwrap();
+    let mut names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+    names.any(|name| name.ends_with(".part"))
 }
 
 #[test]

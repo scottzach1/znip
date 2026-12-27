@@ -376,6 +376,9 @@ impl Sway {
             .env("XDG_RUNTIME_DIR", &self.dir)
             .env("WAYLAND_DISPLAY", DISPLAY)
             .env_remove("WAYLAND_SOCKET")
+            // For the editor.
+            .env("LIBGL_ALWAYS_SOFTWARE", "1")
+            .env_remove("DISPLAY")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

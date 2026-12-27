@@ -20,6 +20,7 @@ const HEIGHTS: (i32, i32) = (96, 180);
 pub enum Action {
     Copy,
     Save,
+    Edit,
     Close,
 }
 
@@ -30,6 +31,8 @@ pub enum Effect {
     Copy(CardId),
     /// Has to end in [`Cards::finish`].
     Save(CardId),
+    /// Open the editor. Has to end in [`Cards::edited`].
+    Edit(CardId),
     /// Delete the capture. There is no card for it any more.
     Discard(CardId),
     /// Answer the command that made the capture.
@@ -54,6 +57,10 @@ struct Card {
     running: Vec<Action>,
     /// The user is done with it. It is out of sight, and ends when nothing is left to do.
     is_leaving: bool,
+    /// The editor is open, and until it closes the card can only be closed.
+    is_editing: bool,
+    /// How often the picture was replaced.
+    revision: u32,
     saved: Option<String>,
     owes_reply: bool,
     /// What has failed meanwhile, for that answer.
@@ -84,6 +91,9 @@ pub struct Place {
     pub id: CardId,
     /// The size of the whole capture.
     pub picture: Size,
+    /// Another one means that the picture is another.
+    pub revision: u32,
+    pub is_editing: bool,
     pub rect: Rect,
 }
 
@@ -107,6 +117,8 @@ impl Cards {
             is_written: false,
             is_leaving: self.settings.close_after_use && !wanted.is_empty(),
             wanted,
+            is_editing: false,
+            revision: 0,
             running: Vec::new(),
             saved: None,
             failed: Vec::new(),
@@ -126,6 +138,8 @@ impl Cards {
             wanted: Vec::new(),
             running: Vec::new(),
             is_leaving: false,
+            is_editing: false,
+            revision: 0,
             saved: None,
             failed: Vec::new(),
             owes_reply: false,
@@ -160,15 +174,51 @@ impl Cards {
             return self.close(id, now);
         }
         let hides = self.settings.close_after_use;
-        let Some(card) = self.find(id) else {
+        let Some(card) = self.find(id).filter(|card| !card.is_editing) else {
             return Vec::new();
         };
+        if action == Action::Edit {
+            // Not while its file is still being written or read.
+            let is_idle = card.is_written && card.wanted.is_empty() && card.running.is_empty();
+            if !is_idle || card.is_leaving {
+                return Vec::new();
+            }
+            card.is_editing = true;
+            card.idle_since = None;
+            return vec![Effect::Edit(id)];
+        }
         // A second click while it happens changes nothing.
         if !card.wanted.contains(&action) && !card.running.contains(&action) {
             card.wanted.push(action);
             card.is_leaving |= hides;
         }
         self.settle(id, now)
+    }
+
+    /// There is an edited picture, and it is being read. Has to end in [`Self::edited`].
+    pub fn hold(&mut self, id: CardId) {
+        if let Some(card) = self.find(id) {
+            card.is_editing = true;
+            card.idle_since = None;
+            // What is being saved or copied is the picture before it, so it has to stay.
+            card.is_leaving = false;
+        }
+    }
+
+    /// The editor is closed. The size is that of a new picture, if there is one.
+    pub fn edited(&mut self, id: CardId, size: Option<Size>, now: u64) {
+        let Some(card) = self.find(id) else {
+            return;
+        };
+        card.is_editing = false;
+        if card.running.is_empty() {
+            card.idle_since = Some(now);
+        }
+        if let Some(size) = size {
+            card.picture = size;
+            card.height = height(size);
+            card.revision += 1;
+        }
     }
 
     /// Copying or saving is over. The error of a failure brings the card back.
@@ -257,11 +307,14 @@ impl Cards {
             let begin = |action| match action {
                 Action::Copy => Some(Effect::Copy(id)),
                 Action::Save => Some(Effect::Save(id)),
-                Action::Close => None,
+                // These never wait.
+                Action::Edit | Action::Close => None,
             };
             return wanted.into_iter().filter_map(begin).collect();
         }
-        card.idle_since.get_or_insert(now);
+        if !card.is_editing {
+            card.idle_since.get_or_insert(now);
+        }
         let mut effects = Vec::new();
         if std::mem::take(&mut card.owes_reply) {
             let saved = card.saved.clone();
@@ -310,6 +363,8 @@ impl Cards {
             scene.cards.push(Place {
                 id: card.id,
                 picture: card.picture,
+                revision: card.revision,
+                is_editing: card.is_editing,
                 rect,
             });
             distance = end + GAP;
@@ -365,6 +420,15 @@ fn height(picture: Size) -> i32 {
 }
 
 impl Place {
+    /// What can be done with the card.
+    pub fn actions(&self) -> &'static [Action] {
+        if self.is_editing {
+            &[Action::Close]
+        } else {
+            &[Action::Copy, Action::Save, Action::Edit, Action::Close]
+        }
+    }
+
     /// Where a button is. They show while the pointer is on the card.
     pub fn button(&self, action: Action) -> Rect {
         let Rect {
@@ -375,6 +439,7 @@ impl Place {
         } = self.rect;
         let (x, y, size) = match action {
             Action::Close => (x + 8, y + 8, 24),
+            Action::Edit => (x + width - 32, y + 8, 24),
             Action::Copy => (x + width / 2 - 48, y + (height - 40) / 2, 40),
             Action::Save => (x + width / 2 + 8, y + (height - 40) / 2, 40),
         };
@@ -391,9 +456,8 @@ impl Scene {
     /// The card at a point, and the button of it there.
     pub fn hit(&self, point: Point) -> Option<(CardId, Option<Action>)> {
         let card = self.cards.iter().find(|card| card.rect.contains(point))?;
-        let actions = [Action::Copy, Action::Save, Action::Close];
         let is_on = |action: &Action| card.button(*action).contains(point);
-        Some((card.id, actions.into_iter().find(is_on)))
+        Some((card.id, card.actions().iter().copied().find(is_on)))
     }
 }
 
@@ -432,6 +496,48 @@ mod tests {
 
     fn failed() -> Failure {
         Failure::Failed("no".into())
+    }
+
+    #[test]
+    fn a_card_that_is_edited_can_only_be_closed() {
+        let settings = config::Cards {
+            timeout: 5,
+            ..Default::default()
+        };
+        let mut cards = cards(settings, &[]);
+        // Its file is not there yet.
+        assert_eq!(cards.act(1, Action::Edit, 0), []);
+        cards.written(1, Ok(()), 0);
+        assert_eq!(cards.act(1, Action::Edit, 1), [Effect::Edit(1)]);
+        for action in [Action::Edit, Action::Copy, Action::Save] {
+            assert_eq!(cards.act(1, action, 2), []);
+        }
+        assert_eq!(cards.next_expiry(), None);
+        let place = |cards: &Cards| cards.scene("A", &["A".into()], 900).cards[0];
+        let before = place(&cards);
+        assert_eq!(before.actions(), [Action::Close]);
+        let small = Size {
+            width: 1920,
+            height: 100,
+        };
+        cards.edited(1, Some(small), 3);
+        let after = place(&cards);
+        assert_eq!((after.picture, after.rect.height), (small, HEIGHTS.0));
+        assert_ne!(after.revision, before.revision);
+        assert_eq!(cards.next_expiry(), Some(5003));
+        assert_eq!(cards.act(1, Action::Copy, 4), [Effect::Copy(1)]);
+        // Not while it is being copied.
+        assert_eq!(cards.act(1, Action::Edit, 4), []);
+    }
+
+    #[test]
+    fn closing_a_card_drops_what_is_edited() {
+        let mut cards = cards(keep(), &[]);
+        cards.written(1, Ok(()), 0);
+        cards.act(1, Action::Edit, 1);
+        assert_eq!(cards.act(1, Action::Close, 2), [Effect::Discard(1)]);
+        cards.edited(1, Some(SIZE), 3);
+        assert!(cards.scene("A", &["A".into()], 900).cards.is_empty());
     }
 
     #[test]
@@ -565,6 +671,8 @@ mod tests {
             Finish(Action, bool),
             Clear,
             Expire,
+            Hold,
+            Edited(bool),
         }
         use Event::*;
         let events = [
@@ -579,6 +687,10 @@ mod tests {
             Finish(Action::Save, false),
             Clear,
             Expire,
+            Act(Action::Edit),
+            Hold,
+            Edited(true),
+            Edited(false),
         ];
         let count = events.len();
         for order in 0..count.pow(5) * 2 {
@@ -589,6 +701,9 @@ mod tests {
             let mut cards = cards(settings, &[]);
             let (mut written, mut asked, mut replies, mut discards) = (false, false, 0, 0);
             let mut running = Vec::new();
+            // Those of them that are about a picture before the last.
+            let mut old = Vec::new();
+            let mut is_editing = false;
             let mut order = order / 2;
             for _ in 0..5 {
                 let event = events[order % count];
@@ -602,7 +717,8 @@ mod tests {
                     }
                     Finish(action, is_ok) if running.contains(&action) => {
                         running.retain(|&a| a != action);
-                        asked |= is_ok && hides;
+                        asked |= is_ok && hides && !old.contains(&action);
+                        old.retain(|&a| a != action);
                         cards.finish(1, action, result(is_ok), 0)
                     }
                     Act(action) => {
@@ -616,17 +732,32 @@ mod tests {
                     Expire => {
                         // Only if nothing is under way.
                         let is_idle = cards.next_expiry().is_some();
-                        assert!(!is_idle || (written && running.is_empty()));
+                        assert!(!is_idle || (written && running.is_empty() && !is_editing));
                         asked |= is_idle;
                         cards.expire(u64::MAX)
                     }
+                    // An editor from before a restart does so without being asked.
+                    Hold if written => {
+                        (old, is_editing) = (running.clone(), true);
+                        cards.hold(1);
+                        Vec::new()
+                    }
+                    Edited(is_ok) if is_editing => {
+                        is_editing = false;
+                        cards.edited(1, is_ok.then_some(SIZE), 0);
+                        Vec::new()
+                    }
                     // Cannot happen.
-                    Written(_) | Finish(..) => continue,
+                    Hold | Edited(_) | Written(_) | Finish(..) => continue,
                 };
                 for effect in effects {
                     match effect {
                         Effect::Copy(1) => running.push(Action::Copy),
                         Effect::Save(1) => running.push(Action::Save),
+                        Effect::Edit(1) => {
+                            assert!(written && running.is_empty() && !is_editing);
+                            is_editing = true;
+                        }
                         Effect::Reply(1, _) => replies += 1,
                         Effect::Discard(1) => {
                             assert!(asked && written && running.is_empty());
@@ -703,8 +834,11 @@ mod tests {
         cards.add(2, flat, "A".into(), Vec::new());
         let scene = cards.scene("A", &["A".into()], 1000);
         for card in &scene.cards {
-            for action in [Action::Copy, Action::Save, Action::Close] {
+            for &action in card.actions() {
                 let button = card.button(action);
+                let is_hit =
+                    |&&other: &&Action| !card.button(other).intersection(button).is_empty();
+                assert_eq!(card.actions().iter().filter(is_hit).count(), 1);
                 assert_eq!(button.intersection(card.rect), button);
                 let middle = Point {
                     x: button.x + button.width / 2,

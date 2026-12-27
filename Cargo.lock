@@ -3118,6 +3118,7 @@ name = "znip-edit"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "rustix 1.1.7",
  "skrifa",
  "tiny-skia",
  "znip-core",

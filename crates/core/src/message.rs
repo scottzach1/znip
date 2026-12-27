@@ -1,5 +1,6 @@
 //! What commands and the daemon say to each other: one line of JSON each way.
 
+use crate::cards::CardId;
 use serde::{Deserialize, Serialize};
 
 /// A longer line is refused without reading it to the end.
@@ -10,6 +11,8 @@ pub const MAX_BYTES: usize = 64 * 1024;
 pub enum Request {
     Capture(Capture),
     Clear,
+    /// From the editor: the result for that card is there.
+    Edited(CardId),
     Quit,
 }
 

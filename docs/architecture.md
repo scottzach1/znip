@@ -216,6 +216,26 @@ it, and ends with 0. If the window is closed it ends with 3 and leaves nothing. 
 it while it writes comes too late, and counts as Done. It only opens PNG files as znip
 writes them.
 
+**From a card.** The pencil makes the daemon start it, with the waiting capture, the name
+`{id}.edit` next to it, and the daemon's socket. Meanwhile the card can only be closed, so
+nothing is copied or saved while the picture is replaced, and it does not time out.
+
+1. The daemon waits for the editor to end, and looks whether there is a result.
+2. A worker reads it, with the same limits as captures after a restart. The card stays
+   as it was during editing until then.
+3. The daemon renames it over the capture and shows it in the card.
+
+Closing the card discards the capture, and a byte on the editor's input tells that to
+close. What it says on stderr goes to the daemon, and is only shown if it fails. After
+Done the edits are part of the picture.
+
+If the daemon ends, the editor goes on. After Done it says over the socket that there is a
+result, or the next daemon finds it when it starts. That daemon does not know which cards
+are being edited: they have all buttons, time out, and do not close their editor. A second
+editor for one of them does no harm, and the last Done counts. A result without its
+capture is deleted. Card numbers begin with the time, so that it is never taken for the
+result of a new one.
+
 What the user does becomes a list of edits, in pixels of the capture. Undo takes the last one
 away. A crop is one of them, and the others keep their places after it.
 

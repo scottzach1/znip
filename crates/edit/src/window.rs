@@ -1,5 +1,6 @@
 //! The window: a picture with a row of buttons above it, where no card can cover them.
 
+use crate::daemon::Daemon;
 use crate::edits::{Colour, Edits, Shape, Tool};
 use crate::paint;
 use eframe::egui::{
@@ -43,7 +44,7 @@ const ROOM: f32 = 16.0;
 const MAX_ZOOM: f32 = 3.0;
 
 /// Returns whether the user is done, and not only closed it.
-pub fn run(from: PathBuf, to: PathBuf) -> Result<bool, String> {
+pub fn run(from: PathBuf, to: PathBuf, daemon: Option<Daemon>) -> Result<bool, String> {
     let file = File::open(&from).map_err(|error| format!("cannot open the capture: {error}"))?;
     let mut file = BufReader::new(file);
     let size = znip_png::size(&mut file);
@@ -61,6 +62,10 @@ pub fn run(from: PathBuf, to: PathBuf) -> Result<bool, String> {
     };
     let start = move |context: &eframe::CreationContext| -> Result<Box<dyn eframe::App>, _> {
         look(&context.egui_ctx);
+        if daemon.is_some() {
+            let window = context.egui_ctx.clone();
+            Daemon::wait_for_close(move || window.send_viewport_cmd(ViewportCommand::Close));
+        }
         // The window is there before a large picture is.
         let (loading, _) = work(&context.egui_ctx, move || {
             let file = File::open(&from).map_err(|error| error.to_string())?;
@@ -70,6 +75,7 @@ pub fn run(from: PathBuf, to: PathBuf) -> Result<bool, String> {
             step: Step::Loading(loading),
             error: None,
             to,
+            daemon: daemon.map(Arc::new),
             done,
             saver: own_saver,
         }))
@@ -145,6 +151,7 @@ struct Editor {
     step: Step,
     error: Option<String>,
     to: PathBuf,
+    daemon: Option<Arc<Daemon>>,
     done: Arc<atomic::AtomicBool>,
     saver: Saver,
 }
@@ -279,11 +286,14 @@ impl Editor {
         open.edits.finish();
         self.error = None;
         let (picture, edits, to) = (open.picture.clone(), open.edits.clone(), self.to.clone());
-        let done = self.done.clone();
+        let (done, daemon) = (self.done.clone(), self.daemon.clone());
         let (saving, saver) = work(context, move || {
             let edited = paint::finish(&picture, &edits).ok_or("there is no memory for it")?;
             write(&edited, &to)?;
             done.store(true, atomic::Ordering::Relaxed);
+            if let Some(daemon) = daemon {
+                daemon.tell();
+            }
             Ok(())
         });
         *self.saver.lock().unwrap_or_else(PoisonError::into_inner) = Some(saver);
@@ -295,9 +305,8 @@ impl Editor {
 fn write(picture: &Picture, to: &Path) -> Result<(), String> {
     let error = |error: std::io::Error| format!("cannot keep the picture: {error}");
     let mut unfinished = OsString::from(to);
-    unfinished.push(".part");
-    // From a try before this one.
-    let _ = fs::remove_file(&unfinished);
+    // After a restart of the daemon there can be two editors for a card.
+    unfinished.push(format!(".{}.part", std::process::id()));
     let mut options = OpenOptions::new();
     let options = options.write(true).create_new(true).mode(0o600);
     let mut file = BufWriter::new(options.open(&unfinished).map_err(error)?);

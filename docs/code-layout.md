@@ -21,7 +21,7 @@ crates/core/src/          no Wayland, sockets, files, processes or clock
 crates/znip/src/
   main.rs                 picks the command or the daemon
   cli.rs                  arguments, exit codes
-  client.rs               reaching or starting the daemon, notify-send
+  client.rs               reaching or starting the daemon, the editor, notify-send
   daemon.rs               App, the event loop, and doing what the cards decide
   jobs.rs                 the steps from a command to a card
   socket.rs               lock, listener, reading requests, sending replies
@@ -38,6 +38,7 @@ crates/znip/src/
 
 crates/edit/src/
   main.rs                 arguments and exit codes of znip-edit
+  daemon.rs               telling the daemon, and hearing when to close
   edits.rs                Edits: from pointer and keys to a list of what was done
   paint.rs                drawing that list, for the window and for the file
   window.rs               the window, with egui
@@ -53,7 +54,7 @@ crates/znip/examples/     helpers for that: a window with known colours, a mouse
 
 ```rust
 // core::message
-enum Request { Capture(Capture), Clear, Quit }
+enum Request { Capture(Capture), Clear, Edited(CardId), Quit }
 struct Capture { target: Target, copy: bool, save: bool }
 enum Target { Screen { output: Option<String> }, Window, Pick, Region, Select }
 struct Reply { version: String, result: Result<Done, Failure> }
@@ -72,8 +73,8 @@ struct Card {
     is_leaving: bool,       // out of sight, and gone when nothing is left to do
     ...
 }
-enum Action { Copy, Save, Close }
-enum Effect { Copy(CardId), Save(CardId), Discard(CardId), Reply(CardId, Result<Done, Failure>), Report(String) }
+enum Action { Copy, Save, Edit, Close }
+enum Effect { Copy(CardId), Save(CardId), Edit(CardId), Discard(CardId), Reply(CardId, Result<Done, Failure>), Report(String) }
 ```
 
 `Cards` takes clicks, results of workers and the time, and answers with effects and the

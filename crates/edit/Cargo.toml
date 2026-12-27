@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland"] }
+rustix = { version = "1", features = ["process"] }
 # Reads the font. egui has it too.
 skrifa = "0.49"
 tiny-skia.workspace = true

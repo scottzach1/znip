@@ -7,7 +7,7 @@
 Take a screenshot with a hotkey, and have it wait in the bottom left corner until
 it is copied, saved or closed, as CleanShot does on macOS. Built first for one
 user's daily setup: river with zbspwm. Success means using znip instead of grim,
-slurp and swappy for a normal work week, without missing anything but the editor.
+slurp and swappy for a normal work week, without missing anything.
 
 ## Principles
 
@@ -68,6 +68,7 @@ close_after_use = true    # after Copy or Save
 | Region | Select on a frozen screen | M3 |
 | Picking | Click a window to capture it. Needs an addition to zbspwm | M3 |
 | Monitors | Several, at different and fractional scales | M3 |
+| Editing | Crop, arrows, boxes, text and hiding, in a window that the card opens | M4 |
 | Dragging | Drag a card into a program | M4 |
 | Compositors | Sway and Hyprland | M4 |
 
@@ -75,7 +76,7 @@ close_after_use = true    # after Copy or Save
 
 | Not doing | Instead |
 |---|---|
-| Editing and annotating | Not for now. Open a saved file in swappy or GIMP |
+| Changing an edit after Done, layers, freehand drawing, blurring | Open a saved file in GIMP |
 | Recording, scrolling capture, reading text, uploading | Not planned |
 | Handling hotkeys | `sxhkdrc`, or whatever starts commands |
 | A settings window or tray icon | The config file |

@@ -17,7 +17,7 @@ notification daemon to see errors from a hotkey.
 
 ```sh
 cargo build --release --locked
-install -Dt ~/.local/bin target/release/znip
+install -Dt ~/.local/bin target/release/znip target/release/znip-edit
 ```
 
 After an update, run `znip quit`, so that the next capture starts the new version.
@@ -45,10 +45,19 @@ Print
 
 Then run `bspc wm -r`, which makes zbspwm read it again.
 
-Each capture waits as a card in the bottom left corner. Point at it to copy, save or
-close it. A capture that you neither copied nor saved comes back after a restart of
+Each capture waits as a card in the bottom left corner. Point at it to copy, save, edit
+or close it. A capture that you neither copied nor saved comes back after a restart of
 znip, but not after a logout. `znip clear` closes every card and discards the unsaved
 ones. Escape or the right mouse button cancels a selection.
+
+The pencil opens a window to crop, draw arrows and boxes, write, and hide what others
+should not see. Done puts the result into the card. Its keys are `c`, `a`, `b`, `t` and `h`
+for the tools, `1` to `4` for the colours, Ctrl+Z and Ctrl+Enter. To let the window
+float, add this to your `bspwmrc`:
+
+```sh
+bspc rule -a znip-edit state=floating center=on
+```
 
 `--copy` and `--save` do that at once, without a click. Without a config, files go to
 `~/Pictures/Screenshots`. [docs/scope.md](docs/scope.md) has every command and setting.
