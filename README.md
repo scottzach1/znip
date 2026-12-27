@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/media/banner.webp" alt="znip: Wayland screenshots that wait in the corner">
+  <img src="docs/media/banner.webp" alt="znip: CleanShot-like screenshot tool for Linux (Wayland)">
 </h1>
 
 <p align="center">
