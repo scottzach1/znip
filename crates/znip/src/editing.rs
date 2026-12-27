@@ -1,8 +1,8 @@
 //! A card while its editor is open, and what comes back from it.
 
-use crate::client;
 use crate::daemon::{App, Output, Task};
 use crate::log::log;
+use crate::programs;
 use crate::store::Version;
 use znip_core::cards::{self, CardId};
 use znip_core::geometry::Size;
@@ -13,12 +13,12 @@ impl App {
     pub fn edit(&mut self, card: CardId) {
         let started = self.folder.check_room().and_then(|()| {
             let (capture, result) = (self.folder.picture(card), self.folder.result(card));
-            client::edit(&capture, &result, &self.socket)
+            programs::editor(&capture, &result, &self.socket)
         });
         let mut editor = match started {
             Ok(editor) => editor,
             Err(error) => {
-                client::notify(&error);
+                programs::notify(&error);
                 self.cards.edited(card, None, self.now());
                 return;
             }
@@ -26,7 +26,7 @@ impl App {
         let number = self.new_id();
         self.editors.insert(card, (number, editor.stdin.take()));
         self.begin(Task::Edit(card, number), move || {
-            Output::Closed(client::wait_for_editor(editor))
+            Output::Closed(programs::wait_for_editor(editor))
         });
     }
 
@@ -44,7 +44,7 @@ impl App {
         if let Err(error) = result {
             let error = format!("the editor failed, and the capture is as it was: {error}");
             log(&error);
-            client::notify(&error);
+            programs::notify(&error);
         }
         self.cards.edited(card, None, self.now());
     }
@@ -104,7 +104,7 @@ impl App {
             }
             Err(error) => {
                 let _ = std::fs::remove_file(self.folder.result(card));
-                client::notify(&error);
+                programs::notify(&error);
                 None
             }
         };

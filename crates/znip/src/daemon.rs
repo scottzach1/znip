@@ -1,12 +1,12 @@
 //! The background process: its event loop, and what happens to the cards.
 
 use crate::card_view::CardView;
-use crate::client;
 use crate::clipboard::{self, Pastes};
 use crate::desktop::Desktop;
 use crate::drag::Drag;
 use crate::jobs::{Job, Shot};
 use crate::log::log;
+use crate::programs;
 use crate::session::Session;
 use crate::socket::{self, Client};
 use crate::store::{self, Folder, Version};
@@ -449,7 +449,7 @@ impl App {
                         client.reply(result);
                     }
                 }
-                Effect::Report(error) => client::notify(&error),
+                Effect::Report(error) => programs::notify(&error),
             }
         }
     }

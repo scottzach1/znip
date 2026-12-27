@@ -1,18 +1,14 @@
 //! What a command does: ask the daemon, which it starts if there is none, and tell the
-//! user. The only place that starts programs.
+//! user.
 
 use crate::log::log;
+use crate::programs;
 use crate::session::Session;
 use crate::socket::VERSION;
 use rustix::process::getpgrp;
 use rustix::termios::tcgetpgrp;
-use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use znip_core::message::{self, Failure, Reply, Request};
 
@@ -85,7 +81,7 @@ fn connect(session: &Session) -> Result<Option<UnixStream>, String> {
 
 fn start(session: &Session) -> Result<UnixStream, String> {
     let deadline = Instant::now() + PATIENCE;
-    let mut daemon = spawn(session)?;
+    let mut daemon = programs::daemon(session)?;
     let mut pause = Duration::from_millis(5);
     while Instant::now() < deadline {
         #[expect(clippy::disallowed_methods, reason = "a command has no event loop")]
@@ -97,7 +93,7 @@ fn start(session: &Session) -> Result<UnixStream, String> {
             Ok(None) => {}
             // There was another one. It starts just now, or it ends and leaves none.
             Ok(Some(status)) if status.success() => {
-                daemon = spawn(session)?;
+                daemon = programs::daemon(session)?;
                 pause = (pause * 2).min(Duration::from_millis(200));
             }
             Ok(Some(_)) => return Err(last_words(session)),
@@ -110,28 +106,9 @@ fn start(session: &Session) -> Result<UnixStream, String> {
 /// Why the daemon could not start.
 fn last_words(session: &Session) -> String {
     let log = std::fs::read(session.log()).unwrap_or_default();
-    let log = String::from_utf8_lossy(&log);
-    let last = log.lines().rfind(|line| !line.trim().is_empty());
-    let last = last.unwrap_or("the background process crashed");
+    let last = programs::last_line(&log);
+    let last = last.unwrap_or_else(|| "the background process crashed".into());
     last.trim_start_matches("znip: ").into()
-}
-
-/// Starts a daemon that outlives this command and its terminal.
-fn spawn(session: &Session) -> Result<Child, String> {
-    let error = |error: std::io::Error| format!("cannot start the background process: {error}");
-    let mut options = OpenOptions::new();
-    let options = options.append(true).create(true).mode(0o600);
-    let log = options.open(session.log()).map_err(error)?;
-    let program = std::env::current_exe().map_err(error)?;
-    Command::new(program)
-        .arg("daemon")
-        .current_dir("/")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(log)
-        .process_group(0)
-        .spawn()
-        .map_err(error)
 }
 
 /// Tells the user what went wrong, with a notification if a hotkey started the command.
@@ -143,64 +120,5 @@ pub fn report(error: &str) {
     if tcgetpgrp(&stderr).is_ok_and(|group| group == getpgrp()) {
         return;
     }
-    notify(error);
-}
-
-/// Opens the editor for a capture. The first thing that it reads tells it to close.
-pub fn edit(capture: &Path, result: &Path, socket: &Path) -> Result<Child, String> {
-    let error = |error: std::io::Error| format!("cannot start znip-edit: {error}");
-    // Next to this program, so that both are from the same version.
-    let program = std::env::current_exe().map_err(error)?;
-    Command::new(program.with_file_name("znip-edit"))
-        .args([capture, result, socket])
-        .current_dir("/")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        // Libraries could write without end into the log.
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .map_err(error)
-}
-
-/// Waits for the editor. The error is the last thing it said.
-pub fn wait_for_editor(mut editor: Child) -> Result<(), String> {
-    let mut said = Vec::new();
-    if let Some(mut stderr) = editor.stderr.take() {
-        let mut part = [0; 4096];
-        while let Ok(length @ 1..) = stderr.read(&mut part) {
-            said.extend_from_slice(&part[..length]);
-            // Only the end counts, and there is no limit to it all.
-            said.drain(..said.len().saturating_sub(part.len()));
-        }
-    }
-    #[expect(clippy::disallowed_methods, reason = "it has its own thread")]
-    let ended = editor.wait().map_err(|error| error.to_string())?;
-    // Done, or closed by the user.
-    if matches!(ended.code(), Some(0 | 3)) {
-        return Ok(());
-    }
-    let said = String::from_utf8_lossy(&said);
-    let last = said.lines().rev().find(|line| !line.trim().is_empty());
-    let last: String = last.map_or(ended.to_string(), |line| line.chars().take(300).collect());
-    Err(last)
-}
-
-/// Shows a failure in a notification.
-pub fn notify(error: &str) {
-    // Notifications can have markup.
-    let text = error.replace('&', "&amp;").replace('<', "&lt;");
-    let started = Command::new("notify-send")
-        .args(["--app-name=znip", "--", "znip", &text])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    if let Ok(mut child) = started {
-        // For the daemon, where it would stay as a zombie.
-        std::thread::spawn(move || {
-            #[expect(clippy::disallowed_methods, reason = "it has its own thread")]
-            child.wait()
-        });
-    }
+    programs::notify(error);
 }

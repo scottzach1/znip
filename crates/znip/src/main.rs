@@ -15,6 +15,7 @@ mod draw;
 mod editing;
 mod jobs;
 mod log;
+mod programs;
 mod select_view;
 mod session;
 mod socket;

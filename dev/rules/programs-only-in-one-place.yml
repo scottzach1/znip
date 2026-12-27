@@ -1,11 +1,11 @@
-id: programs-only-in-client
+id: programs-only-in-one-place
 language: rust
 severity: error
-message: only client.rs may start programs
+message: only programs.rs may start programs
 note: >-
   znip starts only itself, its editor and notify-send, and never a shell. An app id or a path in a
   command could otherwise run code. See docs/security.md.
-ignores: [crates/znip/src/client.rs, crates/znip/examples/**, crates/znip/tests/**]
+ignores: [crates/znip/src/programs.rs, crates/znip/examples/**, crates/znip/tests/**]
 rule:
   any:
     - kind: scoped_identifier

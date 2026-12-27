@@ -1,4 +1,4 @@
-id: programs-only-in-client
+id: programs-only-in-one-place
 valid:
   - "fn f() { std::process::exit(1); }"
   - "fn f() { Command::parse(args); }"

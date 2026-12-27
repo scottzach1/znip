@@ -2,11 +2,11 @@
 //! a file, or the picture itself.
 
 use crate::card_view::show;
-use crate::client;
 use crate::clipboard::PNG;
 use crate::daemon::App;
 use crate::draw;
 use crate::log::log;
+use crate::programs;
 use crate::store;
 use crate::wayland::Silent;
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
@@ -73,7 +73,7 @@ impl App {
         match self.start_drag(card, number, serial, origin) {
             Ok(drag) => self.drags.push(drag),
             Err(error) => {
-                client::notify(&error);
+                programs::notify(&error);
                 let now = self.now();
                 let effects = self.cards.dropped(card, false, now);
                 self.carry_out(effects);
