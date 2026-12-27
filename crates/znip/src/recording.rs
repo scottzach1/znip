@@ -278,7 +278,9 @@ impl App {
         };
         let mut about = recording.order.about.clone();
         about.video = Some(video);
-        let mut encoder = programs::encoder(&folder.video(id), folder.begin_video(id)?)?;
+        let file = folder.begin_video(id)?;
+        let encoder = programs::encoder(&folder.video(id), file);
+        let mut encoder = encoder.inspect_err(|_| folder.remove(id))?;
         let to = encoder.stdin.take().ok_or("ffmpeg has no input")?;
         let (worker, news) = mpsc::channel();
         let scale = self.wayland.largest_scale();
