@@ -67,8 +67,8 @@ has every command.
 
 ## Settings
 
-They are in `~/.config/znip/config.toml`, which you make yourself. Without it, or for
-what it leaves out, these count:
+They are in `~/.config/znip/config.toml`, or in `$XDG_CONFIG_HOME/znip/` if you have set
+that. You make the file yourself. Without it, or for what it leaves out, these count:
 
 ```toml
 [save]

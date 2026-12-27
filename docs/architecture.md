@@ -24,7 +24,7 @@ The editor is another one.
 
 | Crate | Contains | Must not contain |
 |---|---|---|
-| `core` | Config, file names, the card stack, selection and cropping, messages, zbspwm's replies | Wayland, sockets, files, processes, the clock |
+| `core` | Config, file names, the card stack, selection and cropping, which window is meant, messages, zbspwm's replies | Wayland, sockets, files, processes, the clock |
 | `znip` | Everything below but the editor, in one program | Decisions that could be tested in `core` |
 | `edit` | `znip-edit`, the window to edit a capture | What happens to the card. It only tells the daemon which one is done |
 | `png` | Reading and writing the PNG files of both | |
@@ -139,7 +139,7 @@ capturing, or where windows are. The window manager knows.
 |---|---|
 | `query -T -n focused` | `client.identifier`, the same as in `ext-foreign-toplevel-list-v1`, and the app id. There is no `client` if a split has the focus, which is an error |
 | `query -T -m focused` | The rectangle of the focused monitor. Its place says which Wayland output it is, by `xdg-output`, because the user can change its name |
-| `query --placements` | The windows on screen from the bottom to the top, and where they are, for `--pick`. Not in bspwm, and in zbspwm since #73 there |
+| `query --placements` | The windows on screen from the bottom to the top, and where they are, for `--pick` and `select`. Not in bspwm, and in zbspwm since #73 there |
 
 `query -T` has the layout, but not which window covers another, which tab is on top, or
 where a floating or centered window really is, which is why zbspwm has `--placements`.

@@ -92,7 +92,7 @@ pub fn placements(answer: &[u8]) -> Result<Vec<Placed>, String> {
             identifier: entry.identifier,
             app_id: entry.class_name,
         };
-        Placed::new(window, entry.rectangle, entry.border_width.clamp(0, 1000))
+        Placed::new(window, entry.rectangle, entry.border_width)
     });
     Ok(placed.collect())
 }

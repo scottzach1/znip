@@ -81,7 +81,8 @@ impl Placed {
         Self {
             window,
             content,
-            border,
+            // Nobody has more, and an odd one could not be added up.
+            border: border.clamp(0, 1000),
         }
     }
 

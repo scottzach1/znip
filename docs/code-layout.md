@@ -31,7 +31,7 @@ crates/znip/src/
   socket.rs               listener, reading requests, sending replies
   wayland.rs              globals, monitors, and the traits of the toolkit
   capture.rs              frames of monitors or a window
-  card_view.rs            the surface with the cards
+  card_view.rs            the surfaces with the cards
   select_view.rs          the surfaces for selecting and picking
   draw.rs                 icons, buttons, rounded pictures
   clipboard.rs            sources, and answering programs that paste
@@ -108,7 +108,7 @@ so that rule 3 of the [scope](scope.md#principles) can be tested without a compo
 | `window` | Asking, Capturing, Reading |
 | `window --pick` | Asking, Selecting, Capturing, Reading |
 | `region` | Freezing, Selecting, Reading |
-| `select` | Asking, Freezing, Selecting, Reading. After a click on a window, Capturing comes before Reading |
+| `select` | Asking, Freezing, Selecting, Reading. If a window is meant, Capturing comes before Reading |
 
 Here the job ends, and the card owns the rest: a worker makes the PNG, and the command
 gets its reply once that is in the waiting folder and, with `--copy` or `--save`, that is

@@ -20,7 +20,7 @@ fn done_writes_what_was_edited() {
     let (from, to) = capture(&sway);
     let editor = sway.edit(&from, &to);
     wait_for("editor", || has_editor(&sway));
-    // From beside its corner to its middle, once in vain. 46 is C, 44 is Z and 35 is H.
+    // Crops once in vain. 44 is Z and 35 is H.
     // The quarter that is left has its own size: 160 to 480, and 114 to 294.
     let shown = |sway: &Sway| sway.look().at(200, 260);
     let before = shown(&sway);

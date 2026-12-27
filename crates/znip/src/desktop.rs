@@ -1,5 +1,5 @@
 //! What the window manager knows and Wayland does not tell: which window or monitor has
-//! the focus. The only place that knows which window manager runs.
+//! the focus, and where the windows are. The only place that knows which window manager runs.
 
 use crate::session::Session;
 use std::io::{ErrorKind, Read, Write};

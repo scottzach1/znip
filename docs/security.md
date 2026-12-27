@@ -63,4 +63,4 @@ workflow also runs weekly, to catch new advisories.
 | Shell scripts | ShellCheck | |
 
 `dev/tools.sh` downloads the tools at fixed versions, and verifies the programs every
-time. The whole project gets a review before daily use, in #15.
+time.
