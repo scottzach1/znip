@@ -251,7 +251,7 @@ impl Pixels {
 }
 
 /// Marks the Wayland objects of this file, so that their events come here.
-pub struct Captured;
+struct Captured;
 
 impl Dispatch2<ExtImageCopyCaptureSessionV1, App> for Captured {
     fn event(

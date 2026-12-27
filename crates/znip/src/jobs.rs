@@ -29,7 +29,10 @@ const OTHERS: Duration = Duration::from_millis(300);
 /// How long a selection waits for the windows, as the screen is only frozen after that.
 const WINDOWS: Duration = Duration::from_millis(300);
 const TOO_LONG: &str = "the capture takes too long. Is the monitor on?";
-/// How many pictures may be compressed at once, as each takes up to 500 MB.
+/// How many captures may wait for the one under way.
+const MAX_WAITING: usize = 5;
+/// How many pictures may be compressed at once, as they need a lot of memory: 22 MB for a
+/// monitor of 5120×1440, and more for a larger one.
 const MAX_WRITING: usize = 3;
 
 /// The capture under way.
@@ -106,6 +109,18 @@ impl App {
                     | Step::Selecting(_)
             )
         )
+    }
+
+    /// Takes a capture that a command asks for.
+    pub fn enqueue(&mut self, client: Client, capture: message::Capture) {
+        if self.select_view().is_some() {
+            client.fail("something is being selected already");
+        } else if self.waiting.len() >= MAX_WAITING {
+            client.fail("too many captures are waiting");
+        } else {
+            self.waiting.push_back((client, capture));
+            self.next();
+        }
     }
 
     /// Starts captures until one is under way or none are left. With too many pictures

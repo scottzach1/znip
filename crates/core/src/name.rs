@@ -9,7 +9,7 @@ const MAX_BYTES: usize = 200;
 const MAX_APP_BYTES: usize = 100;
 
 /// Whether a pattern can be used. The error continues a sentence about it.
-pub fn check(pattern: &str) -> Result<(), String> {
+pub(crate) fn check(pattern: &str) -> Result<(), String> {
     if pattern.contains('/') {
         return Err("cannot contain /, use save.directory for the folder".into());
     }

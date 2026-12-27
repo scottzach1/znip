@@ -201,3 +201,21 @@ fn bad_clients_are_no_trouble() {
     assert!(answer(unfinished).is_empty());
     assert_eq!(sway.daemons(), 1);
 }
+
+#[test]
+#[ignore = "needs sway"]
+fn a_daemon_without_files_pauses_and_goes_on() {
+    let sway = Sway::start();
+    sway.znip("screen").succeeds();
+    // Fewer than it has open, so it cannot take any command.
+    sway.limit_files(3);
+    let command = sway.start_znip("clear");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(sway.log().contains("cannot accept a command"));
+    assert_eq!(sway.daemons(), 1);
+    let work = sway.work();
+    assert!(work < 50, "{work}");
+    sway.limit_files(1024);
+    command.done().succeeds();
+    assert!(sway.kept().is_empty());
+}

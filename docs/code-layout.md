@@ -9,12 +9,12 @@ This says where the code is, and what passes between the parts.
 crates/core/src/          no Wayland, sockets, files, processes or clock
   config.rs               Config, and reading it from TOML
   name.rs                 the file name for an app id and a time
-  geometry.rs             Point, Size, Rect, and logical to buffer pixels
+  geometry.rs             Point, Size and Rect
   picture.rs              Picture: from a frame, turn, crop, thumbnail
   message.rs              Request and Reply, one line of JSON each
   cards.rs                Cards: which exist, their states, places and buttons,
                           and on which monitors they may be seen
-  selection.rs            Selection: from pointer events to a rectangle
+  selection.rs            Selection: from pointer events to a rectangle, and that in pixels
   bspwm.rs                questions for zbspwm, and reading its answers
   windows.rs              which window is at a place, or meant by a drag
   waiting.rs              what is kept about a waiting capture, and the 500 MB
@@ -116,7 +116,7 @@ done too.
 
 Only one job runs at a time. Up to five more wait their turn, and any after that are
 refused. While the user selects, all are. No job starts while three pictures are still
-being compressed, as each takes up to 500 MB.
+being compressed, as they need a lot of memory.
 
 Each step is a variant of `enum Step` with the data that it needs, so that a buffer or
 surface cannot outlive its step. Every step but Selecting has five seconds. `select` asks

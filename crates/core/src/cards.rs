@@ -99,8 +99,8 @@ pub struct Place {
     pub id: CardId,
     /// The size of the whole capture.
     pub picture: Size,
-    /// Another one means that the picture is another.
-    pub revision: u32,
+    /// Only compared, so that a card is drawn again when its picture has changed.
+    revision: u32,
     pub busy: Option<Busy>,
     pub rect: Rect,
 }

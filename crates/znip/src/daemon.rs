@@ -33,9 +33,6 @@ use znip_core::picture::Picture;
 use znip_core::waiting::Waiting;
 use znip_core::windows::{Placed, Window};
 
-/// How many captures may wait for the one under way.
-const MAX_WAITING: usize = 5;
-
 pub struct App {
     pub wayland: Wayland,
     pub config: Config,
@@ -287,16 +284,7 @@ impl App {
                 }
                 client.reply(Ok(Done::default()));
             }
-            Request::Capture(_) if self.select_view().is_some() => {
-                client.fail("something is being selected already");
-            }
-            Request::Capture(_) if self.waiting.len() >= MAX_WAITING => {
-                client.fail("too many captures are waiting");
-            }
-            Request::Capture(capture) => {
-                self.waiting.push_back((client, capture));
-                self.next();
-            }
+            Request::Capture(capture) => self.enqueue(client, capture),
         }
     }
 

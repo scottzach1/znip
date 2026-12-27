@@ -2,7 +2,7 @@
 # Checks the commit message against CONTRIBUTING.md.
 # Enable with: git config core.hooksPath dev/hooks
 types='feat|fix|perf|refactor|test|docs|build|ci|chore|revert'
-scopes='core|capture|overlay|clipboard|desktop|store|cli|dev|deps'
+scopes='core|capture|overlay|clipboard|desktop|store|cli|edit|dev|deps'
 
 # Git runs this before its own cleanup, so drop the `commit -v` diff, comments
 # and stray blank lines first.

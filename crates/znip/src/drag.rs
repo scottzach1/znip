@@ -1,14 +1,13 @@
 //! Dragging a card into another program, with the usual `wl_data_device`. The program gets
 //! a file, or the picture itself.
 
-use crate::card_view::show;
 use crate::clipboard::PNG;
 use crate::daemon::App;
 use crate::draw;
 use crate::log::log;
 use crate::programs;
 use crate::store;
-use crate::wayland::Silent;
+use crate::wayland::{Silent, show};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
 use smithay_client_toolkit::dispatch2::Dispatch2;
@@ -30,7 +29,7 @@ use znip_core::name;
 const FILES: &str = "text/uri-list";
 
 /// Marks the Wayland objects of this file, so that their events come here.
-pub struct Drags;
+struct Drags;
 
 /// A card that is being dragged.
 pub struct Drag {

@@ -18,9 +18,11 @@ use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::wlr_layer::{
     LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
 };
+use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use std::os::unix::net::UnixStream;
+use tiny_skia::Pixmap;
 use wayland_client::globals::{BindError, GlobalList, registry_queue_init};
 use wayland_client::protocol::wl_data_device::WlDataDevice;
 use wayland_client::protocol::wl_data_device_manager::WlDataDeviceManager;
@@ -29,6 +31,7 @@ use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_output::{Transform, WlOutput};
 use wayland_client::protocol::wl_pointer::WlPointer;
 use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::protocol::wl_shm;
 use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, EventQueue, Proxy, QueueHandle};
@@ -363,3 +366,28 @@ impl ForeignToplevelListHandler for App {
 
 delegate_registry!(App);
 delegate_dispatch2!(App);
+
+/// Puts a picture on a surface.
+pub fn show(
+    surface: &WlSurface,
+    pool: &mut SlotPool,
+    picture: &Pixmap,
+    scale: u32,
+) -> Result<(), String> {
+    let side = |length: u32| i32::try_from(length).map_err(|error| error.to_string());
+    let (width, height) = (side(picture.width())?, side(picture.height())?);
+    let format = wl_shm::Format::Argb8888;
+    let buffer = pool.create_buffer(width, height, width * 4, format);
+    let (buffer, canvas) = buffer.map_err(|error| error.to_string())?;
+    let pixels = canvas.as_chunks_mut::<4>().0.iter_mut();
+    for (to, &[red, green, blue, alpha]) in pixels.zip(picture.data().as_chunks::<4>().0) {
+        *to = [blue, green, red, alpha];
+    }
+    surface.set_buffer_scale(side(scale)?);
+    buffer
+        .attach_to(surface)
+        .map_err(|error| error.to_string())?;
+    surface.damage_buffer(0, 0, width, height);
+    surface.commit();
+    Ok(())
+}

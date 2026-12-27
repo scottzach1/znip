@@ -284,7 +284,7 @@ program, under the SIL Open Font License.
 | `skrifa` | The outlines of letters. Only in `znip-edit` |
 | `toml`, `serde`, `serde_json` | Config and messages |
 | `jiff` | The time in file names |
-| `rustix` | Locks and sockets |
+| `rustix` | The lock, pipes, and limits of the system |
 
 No async runtime. Scaling down for a card is a few lines of our own.
 

@@ -5,7 +5,7 @@
 
 use crate::draw::{self, Hover};
 use crate::log::log;
-use crate::wayland::Wayland;
+use crate::wayland::{Wayland, show};
 use smithay_client_toolkit::compositor::Region;
 use smithay_client_toolkit::seat::pointer::{BTN_LEFT, PointerEvent, PointerEventKind};
 use smithay_client_toolkit::shell::WaylandSurface;
@@ -14,9 +14,7 @@ use smithay_client_toolkit::shell::wlr_layer::{
 };
 use smithay_client_toolkit::shm::slot::SlotPool;
 use std::collections::HashMap;
-use tiny_skia::Pixmap;
 use wayland_client::protocol::wl_output::WlOutput;
-use wayland_client::protocol::wl_shm;
 use wayland_client::protocol::wl_surface::WlSurface;
 use znip_core::cards::{self, Action, CardId, Cards, Scene};
 use znip_core::config::Corner;
@@ -300,29 +298,4 @@ impl Surface {
         self.drawn = Some(what);
         Ok(())
     }
-}
-
-/// Puts a picture on a surface.
-pub fn show(
-    surface: &WlSurface,
-    pool: &mut SlotPool,
-    picture: &Pixmap,
-    scale: u32,
-) -> Result<(), String> {
-    let side = |length: u32| i32::try_from(length).map_err(|error| error.to_string());
-    let (width, height) = (side(picture.width())?, side(picture.height())?);
-    let format = wl_shm::Format::Argb8888;
-    let buffer = pool.create_buffer(width, height, width * 4, format);
-    let (buffer, canvas) = buffer.map_err(|error| error.to_string())?;
-    let pixels = canvas.as_chunks_mut::<4>().0.iter_mut();
-    for (to, &[red, green, blue, alpha]) in pixels.zip(picture.data().as_chunks::<4>().0) {
-        *to = [blue, green, red, alpha];
-    }
-    surface.set_buffer_scale(side(scale)?);
-    buffer
-        .attach_to(surface)
-        .map_err(|error| error.to_string())?;
-    surface.damage_buffer(0, 0, width, height);
-    surface.commit();
-    Ok(())
 }

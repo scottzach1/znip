@@ -51,6 +51,7 @@ Refs #3
 | `desktop` | Asking the window manager about windows |
 | `store` | Waiting captures and saved files |
 | `cli` | Commands, the background process, its socket and workers |
+| `edit` | The window to edit a capture |
 | `dev` | Development scripts and hooks |
 | `deps` | Dependency updates |
 

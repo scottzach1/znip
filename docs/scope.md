@@ -66,7 +66,7 @@ close_after_use = true    # after Copy, Save, or dropping it on a program
 | Clipboard | Pasting works after the card is gone | M2 |
 | Restart | Unsaved captures survive a restart or crash of znip, but not a logout | M2 |
 | Region | Select on a frozen screen | M3 |
-| Picking | Click a window to capture it. Needs an addition to zbspwm | M3 |
+| Picking | Click a window to capture it | M3 |
 | Monitors | Several, at different and fractional scales | M3 |
 | Editing | Crop, arrows, boxes, text and hiding, in a window that the card opens | M4 |
 | Dragging | Drag a card into a program | M4 |

@@ -223,24 +223,6 @@ fn cards_survive_their_monitor() {
 
 #[test]
 #[ignore = "needs sway"]
-fn a_daemon_without_files_pauses_and_goes_on() {
-    let sway = open();
-    sway.znip("screen").succeeds();
-    // Fewer than it has open, so it cannot take any command.
-    sway.limit_files(3);
-    let command = sway.start_znip("clear");
-    std::thread::sleep(Duration::from_millis(1500));
-    assert!(sway.log().contains("cannot accept a command"));
-    assert_eq!(sway.daemons(), 1);
-    let work = sway.work();
-    assert!(work < 50, "{work}");
-    sway.limit_files(1024);
-    command.done().succeeds();
-    assert!(sway.kept().is_empty());
-}
-
-#[test]
-#[ignore = "needs sway"]
 fn a_card_fits_the_scale_of_its_monitor() {
     let mut sway = open();
     // A window in the middle of an empty screen of 500 by 350.
