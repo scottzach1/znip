@@ -45,11 +45,31 @@ pub struct Job {
     step: Step,
 }
 
+/// The first step of a capture.
+enum Begin {
+    Ask(Question),
+    Capture(Box<Monitor>),
+    Freeze,
+}
+
+/// What only the window manager knows.
+enum Question {
+    /// The one with the focus.
+    Window,
+    /// The one with the focus.
+    Monitor,
+    /// All that are on screen.
+    Windows,
+}
+
 enum Step {
     /// A worker asks the window manager.
     Asking,
-    /// `true` for a monitor, which shows the cards too.
-    Capturing(Capture, bool),
+    Capturing {
+        capture: Capture,
+        /// Or a window, which has no cards in it.
+        is_monitor: bool,
+    },
     /// Every monitor, before the user selects a part of one.
     Freezing(Vec<Freeze>),
     /// The user may take as long as they like.
@@ -67,7 +87,7 @@ struct Freeze {
 }
 
 /// A picture, and what its card shows of it.
-pub struct Read {
+pub struct Shot {
     pub picture: Picture,
     pub thumbnail: Picture,
 }
@@ -78,7 +98,13 @@ impl App {
         let step = self.job.as_ref().map(|job| &job.step);
         matches!(
             step,
-            Some(Step::Capturing(_, true) | Step::Freezing(_) | Step::Selecting(_))
+            Some(
+                Step::Capturing {
+                    is_monitor: true,
+                    ..
+                } | Step::Freezing(_)
+                    | Step::Selecting(_)
+            )
         )
     }
 
@@ -107,14 +133,12 @@ impl App {
             Ok(config) => self.configure(config),
             Err(error) => return Err((client, Failure::Config(error))),
         }
-        let is_select = capture.target == Target::Select;
-        let is_region = is_select || capture.target == Target::Region;
-        let first = self.first(capture).and_then(|first| {
+        let begin = self.how_to_begin(&capture.target).and_then(|begin| {
             self.folder.check_room()?;
-            Ok(first)
+            Ok(begin)
         });
-        let output = match first {
-            Ok(output) => output,
+        let begin = match begin {
+            Ok(begin) => begin,
             Err(error) => return Err((client, Failure::Failed(error))),
         };
         let mut wanted = Vec::new();
@@ -124,6 +148,7 @@ impl App {
         if capture.save || self.config.after_capture.save {
             wanted.push(Action::Save);
         }
+        let is_region = matches!(capture.target, Target::Region | Target::Select);
         self.job = Some(Job {
             client,
             wanted,
@@ -132,57 +157,66 @@ impl App {
                 taken: String::new(),
                 output: String::new(),
             },
-            windows: is_select.then(Vec::new),
+            windows: (capture.target == Target::Select).then(Vec::new),
             id: 0,
             step: Step::Asking,
         });
-        if is_region && !is_select {
-            self.freeze();
-            return Ok(());
+        match begin {
+            Begin::Ask(question) => self.ask(question),
+            Begin::Capture(monitor) => self.capture_output(&monitor),
+            Begin::Freeze => self.freeze(),
         }
-        if let Some(output) = output.filter(|_| !is_select) {
-            self.capture_output(&output);
-            return Ok(());
-        }
-        let id = self.enter(Step::Asking);
-        if is_select {
-            self.limit_to(WINDOWS);
-        }
-        let desktop = self.desktop.clone();
-        let target = capture.target.clone();
-        let is_alone = self.wayland.outputs().count() < 2;
-        work::start(&self.workers, id, move || {
-            match target {
-                Target::Pick | Target::Select => Output::Windows(desktop.windows()),
-                Target::Window => {
-                    // The monitor is only for the card.
-                    let monitor = (!is_alone).then(|| desktop.focused_monitor().ok());
-                    Output::Window(desktop.focused_window(), monitor.flatten())
-                }
-                _ => Output::Monitor(desktop.focused_monitor()),
-            }
-        });
         Ok(())
     }
 
-    /// The monitor to capture, or nothing if the window manager has to be asked.
-    fn first(&self, capture: &message::Capture) -> Result<Option<Monitor>, String> {
+    /// The window manager is only asked for what Wayland does not tell.
+    fn how_to_begin(&self, target: &Target) -> Result<Begin, String> {
         let mut outputs = self.wayland.outputs();
-        match &capture.target {
-            Target::Region | Target::Select => {
-                let first = outputs.next().ok_or("there is no monitor")?;
-                Ok(Some(first))
+        let mut next = || outputs.next().ok_or("there is no monitor");
+        Ok(match target {
+            Target::Window => Begin::Ask(Question::Window),
+            Target::Pick => Begin::Ask(Question::Windows),
+            Target::Select => {
+                next()?;
+                Begin::Ask(Question::Windows)
             }
-            Target::Window | Target::Pick => Ok(None),
+            Target::Region => {
+                next()?;
+                Begin::Freeze
+            }
             Target::Screen { output: Some(name) } => {
                 let named = outputs.find(|(_, info)| info.name.as_ref() == Some(name));
-                Ok(Some(named.ok_or("there is no monitor with that name")?))
+                let named = named.ok_or("there is no monitor with that name")?;
+                Begin::Capture(Box::new(named))
             }
             Target::Screen { output: None } => {
-                let first = outputs.next().ok_or("there is no monitor")?;
-                Ok(outputs.next().is_none().then_some(first))
+                let first = next()?;
+                if next().is_ok() {
+                    Begin::Ask(Question::Monitor)
+                } else {
+                    Begin::Capture(Box::new(first))
+                }
             }
+        })
+    }
+
+    /// Lets a worker ask the window manager.
+    fn ask(&mut self, question: Question) {
+        let id = self.enter(Step::Asking);
+        if self.job.as_ref().is_some_and(|job| job.windows.is_some()) {
+            self.limit_to(WINDOWS);
         }
+        let desktop = self.desktop.clone();
+        let is_alone = self.wayland.outputs().count() < 2;
+        work::start(&self.workers, id, move || match question {
+            Question::Window => {
+                // The monitor is only for the card.
+                let monitor = (!is_alone).then(|| desktop.focused_monitor().ok());
+                Output::Window(desktop.focused_window(), monitor.flatten())
+            }
+            Question::Monitor => Output::Monitor(desktop.focused_monitor()),
+            Question::Windows => Output::Windows(desktop.windows()),
+        });
     }
 
     /// Goes on with a step, and ends the capture if it takes too long. Returns the
@@ -231,7 +265,7 @@ impl App {
                         app.freeze();
                     }
                     Step::Asking => app.fail("zbspwm takes too long to answer"),
-                    Step::Capturing(..) => app.fail(TOO_LONG),
+                    Step::Capturing { .. } => app.fail(TOO_LONG),
                     // Another monitor may be there to select from.
                     Step::Freezing(_) => app.select(TOO_LONG),
                     Step::Selecting(_) => {}
@@ -307,7 +341,7 @@ impl App {
                 self.capture_output(&output);
                 Ok(())
             }),
-            Some(Output::Read(read)) => read.map(|read| self.show(read)),
+            Some(Output::Read(shot)) => shot.map(|shot| self.show(shot)),
             _ => Err("a worker crashed".into()),
         };
         if let Err(error) = result {
@@ -324,7 +358,10 @@ impl App {
     fn capture_output(&mut self, output: &Monitor) {
         self.show_on(&output.1);
         let capture = Capture::of_output(&self.wayland, &output.0);
-        self.enter(Step::Capturing(capture, true));
+        self.enter(Step::Capturing {
+            capture,
+            is_monitor: true,
+        });
     }
 
     fn capture_window(
@@ -341,7 +378,10 @@ impl App {
         if let Some(job) = &mut self.job {
             job.about.subject = window.app_id;
         }
-        self.enter(Step::Capturing(capture, false));
+        self.enter(Step::Capturing {
+            capture,
+            is_monitor: false,
+        });
         Ok(())
     }
 
@@ -359,7 +399,7 @@ impl App {
         event: impl FnOnce(&Wayland, &mut Capture) -> Progress,
     ) {
         match self.job.as_mut().map(|job| &mut job.step) {
-            Some(Step::Capturing(capture, _)) if is_it(capture) => {
+            Some(Step::Capturing { capture, .. }) if is_it(capture) => {
                 match event(&self.wayland, capture) {
                     Progress::Waiting => {}
                     Progress::Failed(error) => self.fail(&error),
@@ -498,7 +538,7 @@ impl App {
                 if picture.rgb.is_empty() {
                     return Err("there is nothing in the picture".into());
                 }
-                Ok(Read {
+                Ok(Shot {
                     thumbnail: picture.shrink(cards::thumbnail(picture.size, scale)),
                     picture,
                 })
@@ -508,12 +548,12 @@ impl App {
 
     /// Shows the card, which owns the rest: a worker writes the picture, and the command
     /// is answered after that.
-    fn show(&mut self, read: Read) {
+    fn show(&mut self, shot: Shot) {
         let Some(job) = self.job.take() else {
             return;
         };
         let card = self.new_id();
-        let Read { picture, thumbnail } = read;
+        let Shot { picture, thumbnail } = shot;
         let output = job.about.output.clone();
         self.cards.add(card, picture.size, output, job.wanted);
         self.clients.insert(card, job.client);

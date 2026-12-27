@@ -5,7 +5,7 @@ use crate::client;
 use crate::clipboard::{self, Pastes};
 use crate::desktop::Desktop;
 use crate::drag::Drag;
-use crate::jobs::{Job, Read};
+use crate::jobs::{Job, Shot};
 use crate::log::log;
 use crate::session::Session;
 use crate::socket::{self, Client};
@@ -99,7 +99,7 @@ pub enum Output {
     Window(Result<Window, String>, Option<Rect>),
     Monitor(Result<Rect, String>),
     Windows(Result<Vec<Placed>, String>),
-    Read(Result<Read, String>),
+    Read(Result<Shot, String>),
     Written(Result<(), String>),
     /// The path of the file.
     Saved(Result<String, String>),
