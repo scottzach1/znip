@@ -57,42 +57,50 @@ See [docs/scope.md](docs/scope.md#known-limits) for the full list of known limit
 
 ## Requirements
 
-- **Rust toolchain** via `rustup` (automatically selects the channel in `rust-toolchain.toml`, currently `stable`)
-- **C toolchain** for linking (for example `base-devel` on Arch Linux)
+- **Arch Linux**, or another x86_64 distribution if you [build it yourself](CONTRIBUTING.md#building)
 - **A supported Wayland compositor**: river 0.5.2+ with a current [zbspwm](https://github.com/scottzach1/zbspwm) for full support, or Sway / another compositor implementing `ext-image-copy-capture-v1` and `wlr-layer-shell` for screen and region capture
 - **OpenGL** for the `znip-edit` editor window
-- **`notify-send`** and a notification daemon (optional, needed to show error notifications when `znip` is invoked from a hotkey)
+- **`libnotify`** and a notification daemon (optional, needed to show error notifications when `znip` is invoked from a hotkey)
 
 ## Installing
 
-Make sure `~/.local/bin` is in your `PATH`, then clone and install both binaries:
+Download the package of the [latest release](https://github.com/scottzach1/znip/releases/latest) and install it, along with everything it needs:
+
+```sh
+curl -fLO https://github.com/scottzach1/znip/releases/latest/download/znip-x86_64.pkg.tar.zst
+sudo pacman -U znip-x86_64.pkg.tar.zst
+```
+
+Then [bind it to hotkeys](#using-it).
+
+If you installed an older copy by hand, remove it, as it can come first in your `PATH`: `rm -f ~/.local/bin/znip ~/.local/bin/znip-edit`.
+
+To build the package yourself instead:
 
 ```sh
 git clone https://github.com/scottzach1/znip
-cd znip
-cargo build --release --locked
-install -Dt ~/.local/bin target/release/znip target/release/znip-edit
+cd znip/packaging
+makepkg -si
 ```
 
 ### Updating
 
-Pull the latest changes, rebuild, reinstall, and stop the running daemon so the next capture starts the new version:
+`pacman -Syu` does not update znip. Run the two commands above again for the newest release, then stop the running daemon so the next capture starts the new version:
 
 ```sh
-git pull
-cargo build --release --locked
-install -Dt ~/.local/bin target/release/znip target/release/znip-edit
 znip quit
 ```
 
 Waiting cards return automatically when the new daemon starts. Any screenshot currently held in the clipboard is lost unless a clipboard manager (such as `cliphist`) has saved it.
+
+If you use an AUR helper such as `paru`, add `IgnorePkg = znip` under `[options]` in `/etc/pacman.conf`. znip is not on the AUR, and the helper would otherwise offer anything published there under that name as an update. `pacman -U` still works.
 
 ### Uninstalling
 
 ```sh
 znip clear   # discards captures that are still waiting
 znip quit
-rm -f ~/.local/bin/znip ~/.local/bin/znip-edit
+sudo pacman -R znip
 ```
 
 Optionally remove `~/.config/znip`, your hotkey bindings, and `~/.cache/znip-tools` if you ran the development checks. Saved screenshots are not touched.
@@ -190,4 +198,4 @@ To report a security issue privately, see [SECURITY.md](SECURITY.md).
 
 znip is licensed under BSD-2-Clause; see [LICENSE](LICENSE).
 
-`znip-edit` embeds Liberation Sans Bold under the SIL Open Font License 1.1; see [crates/edit/src/LiberationSans-LICENSE](crates/edit/src/LiberationSans-LICENSE).
+The package also has the licences of the libraries it is built with, in `/usr/share/licenses/znip`. `znip-edit` embeds Liberation Sans Bold under the SIL Open Font License 1.1; see [crates/edit/src/LiberationSans-LICENSE](crates/edit/src/LiberationSans-LICENSE).

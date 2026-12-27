@@ -60,6 +60,10 @@ dev/
   hooks/                  commit-msg and pre-commit Git hooks
   rules/, rule-tests/     ast-grep architectural rules and test fixtures
   demo/                   record.py (README animations) and banner.sh (banner & social image)
+
+packaging/
+  PKGBUILD                Arch package, built from the tag of a release
+  LIBRARIES-more          licences of libraries that do not bring their own text
 ```
 
 ## Core types

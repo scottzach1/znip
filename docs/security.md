@@ -40,6 +40,8 @@ znip makes no network connections at runtime.
 
 `dev/check.sh` runs the full suite locally (or individual checks, such as `dev/check.sh main tests`). In CI, two GitHub Actions workflows, `checks` (`.github/workflows/checks.yml`) and `tests` (`.github/workflows/tests.yml`), run on pull requests, pushes to `main`, and on a weekly schedule to catch newly published advisories and upstream Arch Linux regressions.
 
+A third workflow, `package` (`.github/workflows/package.yml`), builds the Arch package of each release from its tag. Only its last job can write to the repository, and it never replaces a file. The package itself is not signed.
+
 Session tests launch headless Sway instances and require `sway`, `grim`, and `wl-clipboard`; they run in the CI `tests` workflow and are skipped locally if those programs are absent.
 
 | Check | Tool | Known blind spots |

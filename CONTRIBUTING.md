@@ -20,6 +20,18 @@ When opening an issue, include:
 cargo build --locked
 ```
 
+To install your build without a package, make sure `~/.local/bin` is in your `PATH`. The two programs have to be in the same folder:
+
+```sh
+cargo build --release --locked
+install -Dt ~/.local/bin target/release/znip target/release/znip-edit
+znip quit   # the next capture starts the new version
+```
+
+### The Arch package
+
+`packaging/PKGBUILD` builds the package from the tag of a release, not from your changes. When a release is published, the `package` workflow builds it in a clean container, installs it in another one without build tools, and adds it to the release as `znip-x86_64.pkg.tar.zst`. For a new version, change `pkgver` in the `PKGBUILD` before tagging. The build fails if a new library brings no licence text; add that to `packaging/LIBRARIES-more`, and update its checksum in the `PKGBUILD`.
+
 ## Running checks and tests
 
 `dev/check.sh` runs the full suite of checks that CI runs, in parallel:
@@ -141,4 +153,4 @@ The rules below apply to the repository maintainer landing changes on `main`:
 git switch main && git merge --ff-only feat/capture && git push
 ```
 
-GitHub automatically marks the pull request as merged. Feature branches may be force-pushed freely; rewrite `main` only intentionally and with `--force-with-lease`.
+GitHub automatically marks the pull request as merged. Feature branches may be force-pushed freely. A ruleset protects `main`: a commit can land only once the `checks` and `tests` jobs have passed on it, and nobody can rewrite or delete the branch.
