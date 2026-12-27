@@ -2,7 +2,8 @@
 //! user. The only place that starts programs.
 
 use crate::log::log;
-use crate::socket::{Session, VERSION};
+use crate::session::Session;
+use crate::socket::VERSION;
 use rustix::process::getpgrp;
 use rustix::termios::tcgetpgrp;
 use std::fs::OpenOptions;

@@ -1,13 +1,14 @@
 //! What the window manager knows and Wayland does not tell: which window or monitor has
 //! the focus. The only place that knows which window manager runs.
 
-use crate::socket::Session;
+use crate::session::Session;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
-use znip_core::bspwm::{self, Placed, Window};
+use znip_core::bspwm;
 use znip_core::geometry::Rect;
+use znip_core::windows::{Placed, Window};
 
 /// For a single read or write. The daemon gives up earlier, and this ends the worker.
 const PATIENCE: Duration = Duration::from_secs(10);

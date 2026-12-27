@@ -179,7 +179,7 @@ impl Dispatch2<WlDataSource, App> for Dragged {
     ) {
         match event {
             source::Event::Send { mime_type, fd } if mime_type == PNG => {
-                app.wayland.pastes.give(self.picture.clone(), fd);
+                app.pastes.give(self.picture.clone(), fd);
             }
             source::Event::Send { mime_type, fd } if mime_type == FILES => {
                 if let Err(error) = tell(&fd, &self.address) {

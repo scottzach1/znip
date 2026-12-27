@@ -8,8 +8,7 @@
 
 use crate::capture::Pixels;
 use crate::daemon::App;
-use crate::jobs::Monitor;
-use crate::wayland::{Silent, Wayland};
+use crate::wayland::{Monitor, Silent, Wayland};
 use smithay_client_toolkit::compositor::Region;
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::OutputInfo;
@@ -24,9 +23,9 @@ use wayland_client::protocol::wl_subsurface::WlSubsurface;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
-use znip_core::bspwm::{self, Placed, Window};
 use znip_core::geometry::{Point, Rect, Size};
 use znip_core::selection::{self, Selection};
+use znip_core::windows::{self, Placed, Window};
 
 /// The number of the key, wherever the keyboard layout has moved Escape.
 const ESCAPE: u32 = 1;
@@ -81,7 +80,7 @@ impl Windows {
             });
             Rect { x, y, ..rect }
         };
-        bspwm::snap(&self.placed, everywhere(rect), everywhere(size.rect()))
+        windows::snap(&self.placed, everywhere(rect), everywhere(size.rect()))
     }
 }
 
@@ -237,7 +236,7 @@ impl SelectView {
         if let Some(windows) = &mut self.windows {
             let hovered = match event.kind {
                 PointerEventKind::Leave { .. } => None,
-                _ => bspwm::window_at(&windows.placed, place),
+                _ => windows::window_at(&windows.placed, place),
             };
             has_changed = hovered != windows.hovered;
             windows.hovered = hovered;
@@ -340,7 +339,7 @@ impl SelectView {
         let window = hovered.and_then(|hovered| placed.get(hovered));
         let window = window.map_or(Rect::default(), |window| window.content);
         let light = hovered.map_or_else(Default::default, |hovered| {
-            bspwm::uncovered(placed, hovered)
+            windows::uncovered(placed, hovered)
         });
         for screen in &mut self.screens {
             if screen.selection.is_none() {

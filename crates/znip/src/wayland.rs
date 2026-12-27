@@ -1,10 +1,10 @@
 //! The connection to the compositor: what it offers, its monitors, and the windows.
 
-use crate::clipboard::{Clipboard, Pastes};
+use crate::clipboard::Clipboard;
 use crate::card_view::Wish;
 use crate::daemon::App;
 use crate::select_view::Keys;
-use crate::socket::Session;
+use crate::session::Session;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::foreign_toplevel_list::{
@@ -45,6 +45,9 @@ use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buff
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use znip_core::geometry::Size;
 
+/// A monitor, with what is known about it.
+pub type Monitor = (WlOutput, OutputInfo);
+
 pub struct Wayland {
     pub queue: QueueHandle<App>,
     pub shm: Shm,
@@ -63,7 +66,6 @@ pub struct Wayland {
     pub seats: SeatState,
     pub clipboard: Option<ExtDataControlManagerV1>,
     pub clipboard_device: Option<ExtDataControlDeviceV1>,
-    pub pastes: Pastes,
     pub drags: Option<WlDataDeviceManager>,
     pub drag_device: Option<WlDataDevice>,
     /// Something that is dragged over a card.
@@ -107,7 +109,6 @@ impl Wayland {
             seats: SeatState::new(globals, &queue),
             clipboard: globals.bind(&queue, 1..=1, Clipboard).ok(),
             clipboard_device: None,
-            pastes: Pastes::default(),
             // Before this version nobody says whether a drop has worked.
             drags: globals.bind(&queue, 3..=3, Silent).ok(),
             drag_device: None,
@@ -121,7 +122,7 @@ impl Wayland {
     }
 
     /// The monitors that are fully known.
-    pub fn outputs(&self) -> impl Iterator<Item = (WlOutput, OutputInfo)> {
+    pub fn outputs(&self) -> impl Iterator<Item = Monitor> {
         let outputs = self.outputs.outputs();
         outputs.filter_map(|output| self.outputs.info(&output).map(|info| (output, info)))
     }

@@ -6,21 +6,20 @@ use crate::log::log;
 use crate::select_view::{Choice, SelectView};
 use crate::socket::Client;
 use crate::store;
-use crate::wayland::Wayland;
+use crate::wayland::{Monitor, Wayland};
 use crate::work;
 use calloop::timer::{TimeoutAction, Timer};
 use jiff::ZonedDateTime;
 use smithay_client_toolkit::output::OutputInfo;
 use smithay_client_toolkit::shell::wlr_layer::LayerSurface;
 use std::time::Duration;
-use wayland_client::protocol::wl_output::WlOutput;
-use znip_core::bspwm::{Placed, Window};
 use znip_core::cards::{self, Action};
 use znip_core::geometry::{Rect, Size};
 use znip_core::message::{self, Failure, Target};
 use znip_core::picture::Picture;
 use znip_core::selection;
 use znip_core::waiting::Waiting;
+use znip_core::windows::{Placed, Window};
 
 /// How long a step may take. A monitor that sleeps never delivers a frame.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -58,9 +57,6 @@ enum Step {
     /// A worker reads the pixels.
     Reading,
 }
-
-/// A monitor, with what is known about it.
-pub type Monitor = (WlOutput, OutputInfo);
 
 /// A monitor that is being captured to select a part of it.
 struct Freeze {

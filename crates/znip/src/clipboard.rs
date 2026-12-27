@@ -120,7 +120,7 @@ impl Dispatch2<ExtDataControlSourceV1, App> for Copied {
     ) {
         match event {
             source::Event::Send { mime_type, fd } if mime_type == PNG => {
-                app.wayland.pastes.give(self.0.clone(), fd);
+                app.pastes.give(self.0.clone(), fd);
             }
             // Something else was copied.
             source::Event::Cancelled => source.destroy(),
