@@ -36,6 +36,14 @@ crates/znip/src/
   store.rs                config, waiting captures and saved files
   work.rs                 worker threads, and their way back to the event loop
 
+crates/edit/src/
+  main.rs                 arguments and exit codes of znip-edit
+  edits.rs                Edits: from pointer and keys to a list of what was done
+  paint.rs                drawing that list, for the window and for the file
+  window.rs               the window, with egui
+
+crates/png/src/           PNG files, for the daemon and the editor
+
 crates/znip/tests/session/  runs znip in a headless Sway, with a stand-in for zbspwm
 crates/znip/examples/     helpers for that: a window with known colours, a mouse, and a
                           program that pastes without end

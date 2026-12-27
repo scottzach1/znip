@@ -12,7 +12,9 @@ license = "BSD-2-Clause"
 jiff = { version = "1", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 znip-core = { path = "crates/core" }
+znip-png = { path = "crates/png" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

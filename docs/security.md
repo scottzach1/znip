@@ -17,7 +17,7 @@ can include passwords and private messages.
 | Copying something private by accident | Nothing goes to the clipboard unless the user asks or sets it. A clipboard manager may then keep it on disk | #10 |
 | Oversized, slow or damaged input | Limits on the size of messages, config, pictures and the log, and on how much waiting captures take up together. Checked arithmetic for sizes. At most five waiting requests. Time limits for zbspwm, for the compositor, for reading a request, and for programs that paste, of which at most 16 are served at once and 100 in a second. The daemon may open as many files as the system lets it, since each paste sends one. A program that pastes without end can still end the daemon where that is under some thousands, or if it is faster than the daemon, since the compositor then drops the connection. Waiting captures survive that | #4, #5, #10, #11 |
 | Memory errors | No `unsafe`. An exception needs an `allow` with a reason and a safety comment | #2 |
-| Vulnerable or malicious dependencies | Few of them, locked, from crates.io only, and checked against published advisories | #2 |
+| Vulnerable or malicious dependencies | Few of them, locked, from crates.io only, and checked against published advisories. The editor needs over a hundred more for its window, and is a program of its own | #2 |
 
 znip uses no network.
 

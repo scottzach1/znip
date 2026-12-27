@@ -7,12 +7,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use znip_core::cards::CardId;
 use znip_core::config::{self, Config};
-use znip_core::geometry::Size;
 use znip_core::picture::Picture;
 use znip_core::waiting::{self, Waiting};
-
-/// The largest picture to read again, in bytes. Enough for 8K with some room.
-const MAX_PICTURE: usize = 256 << 20;
 
 /// Enough for every id to have others after it.
 const MAX_ID: CardId = 1 << 60;
@@ -93,7 +89,7 @@ impl Folder {
             let about = serde_json::to_vec(about).map_err(|error| error.to_string())?;
             file.write_all(&about).map_err(error)?;
             let mut file = BufWriter::new(options.open(&unfinished).map_err(error)?);
-            write_png(picture, &mut file)?;
+            znip_png::write(picture, &mut file)?;
             file.flush().map_err(error)?;
             fs::rename(&unfinished, self.picture(id)).map_err(error)
         };
@@ -115,7 +111,7 @@ impl Folder {
             serde_json::from_slice(&text).ok()
         };
         let file = File::open(self.picture(id)).map_err(|error| error.to_string())?;
-        Ok((read_png(BufReader::new(file))?, about()))
+        Ok((znip_png::read(BufReader::new(file))?, about()))
     }
 
     /// Deletes a capture, which may be there or not.
@@ -130,24 +126,6 @@ impl Folder {
             }
         }
     }
-}
-
-fn read_png(from: BufReader<File>) -> Result<Picture, String> {
-    let error = |error: png::DecodingError| error.to_string();
-    let limits = png::Limits { bytes: MAX_PICTURE };
-    let mut reader = png::Decoder::new_with_limits(from, limits)
-        .read_info()
-        .map_err(error)?;
-    let size = reader.output_buffer_size();
-    let size = size.filter(|&size| size <= MAX_PICTURE);
-    let mut rgb = vec![0; size.ok_or("it is too large")?];
-    let info = reader.next_frame(&mut rgb).map_err(error)?;
-    if (info.color_type, info.bit_depth) != (png::ColorType::Rgb, png::BitDepth::Eight) {
-        return Err("it is not from znip".into());
-    }
-    let (width, height) = (info.width, info.height);
-    let size = Size { width, height };
-    Ok(Picture { size, rgb })
 }
 
 /// Reads the config, which does not have to exist.
@@ -175,20 +153,6 @@ pub fn read_config() -> Result<Config, String> {
         .read_to_end(&mut text)
         .map_err(error)?;
     Config::read(&text).map_err(|error| format!("config.toml: {error}"))
-}
-
-/// Compresses a picture. Takes a moment, so only for workers.
-pub fn write_png(picture: &Picture, to: impl Write) -> Result<(), String> {
-    let write = || {
-        let mut encoder = png::Encoder::new(to, picture.size.width, picture.size.height);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(png::Compression::Fast);
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(&picture.rgb)?;
-        writer.finish()
-    };
-    write().map_err(|error: png::EncodingError| format!("cannot write the picture: {error}"))
 }
 
 /// Makes a new file in the user's folder and lets `write` fill it. Removes it again if
@@ -233,6 +197,7 @@ fn create(directory: &Path, stem: &str) -> std::io::Result<(File, PathBuf)> {
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use znip_core::geometry::Size;
 
     fn folder(name: &str) -> PathBuf {
         let name = format!("znip-store-{name}-{}", std::process::id());
@@ -310,7 +275,7 @@ mod tests {
             height: 1,
         };
         let rgb = vec![1, 2, 3];
-        assert!(write_png(&Picture { size, rgb }, full).is_err());
+        assert!(znip_png::write(&Picture { size, rgb }, full).is_err());
     }
 
     #[test]

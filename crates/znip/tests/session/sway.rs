@@ -22,6 +22,7 @@ const CONFIG: &str = "\
 default_border none
 output HEADLESS-1 resolution 641x360 position 0 0
 output HEADLESS-2 resolution 400x300 position 641 0
+for_window [app_id=\"znip-edit\"] fullscreen enable
 ";
 
 pub struct Sway {
@@ -138,9 +139,14 @@ impl Sway {
     }
 
     fn helper(&self, name: &str) -> Command {
+        self.program(&format!("examples/{name}"))
+    }
+
+    /// One of those that Cargo has built.
+    fn program(&self, path: &str) -> Command {
         // Not next to the tests, which newer versions of Cargo keep elsewhere.
         let build = Path::new(env!("CARGO_BIN_EXE_znip")).parent().unwrap();
-        let mut command = Command::new(build.join("examples").join(name));
+        let mut command = Command::new(build.join(path));
         command
             .env("XDG_RUNTIME_DIR", &self.dir)
             .env("WAYLAND_DISPLAY", DISPLAY)
@@ -375,6 +381,21 @@ impl Sway {
             .stderr(Stdio::piped())
             .spawn();
         Started(child.unwrap())
+    }
+
+    /// Starts the editor.
+    pub fn edit(&self, from: &Path, to: &Path) -> Started {
+        let child = self
+            .program("znip-edit")
+            .args([from, to])
+            // There may be no GPU, and it is only one window.
+            .env("LIBGL_ALWAYS_SOFTWARE", "1")
+            .env_remove("DISPLAY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        Started(child.expect("no znip-edit. Run: cargo build --bins"))
     }
 
     pub fn znip(&self, line: &str) -> Finished {

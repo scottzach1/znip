@@ -10,6 +10,7 @@
 
 mod capture;
 mod cards;
+mod editor;
 mod pick;
 mod region;
 mod select;

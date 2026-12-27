@@ -1,0 +1,13 @@
+[package]
+name = "znip-png"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+png = "0.18"
+znip-core.workspace = true
+
+[lints]
+workspace = true

@@ -26,7 +26,7 @@ jobs:
     steps:
       # The image may be older than the keys of the packages.
       - run: pacman -Sy --noconfirm archlinux-keyring
-      - run: pacman -Su --noconfirm --needed git grim rustup sway unzip wl-clipboard
+      - run: pacman -Su --noconfirm --needed git grim mesa rustup sway unzip wl-clipboard
       # It may ask for a higher priority, which a container forbids by not starting it.
       - run: test -z "$(getcap /usr/bin/sway)" || setcap -r /usr/bin/sway
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

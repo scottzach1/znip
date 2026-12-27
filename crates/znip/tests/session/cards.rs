@@ -116,7 +116,7 @@ fn save_keeps_the_picture_and_ends_the_card() {
     });
     assert_eq!(sway.kept().len(), 4);
     rest(&mut sway);
-    assert!(has_first(&sway));
+    wait_for("the card again", || has_first(&sway));
 }
 
 fn copy(sway: &mut Sway) {

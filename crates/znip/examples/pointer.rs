@@ -1,7 +1,8 @@
 //! A mouse for the tests. Reads `move X Y`, `press`, `release` and `right`, for a click,
 //! from its input, and prints a line when the compositor has done it. Sees only the first
 //! monitor, except with `over X Y WIDTH HEIGHT`, a place on all of them together, which
-//! have that size. It has a keyboard too, but only for `escape`.
+//! have that size. It has a keyboard too: `escape`, or `key`, `control`, `down` and
+//! `up` with a number.
 
 use std::error::Error;
 use std::fs::File;
@@ -22,6 +23,8 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1:
 const LEFT: u32 = 0x110;
 const RIGHT: u32 = 0x111;
 const ESCAPE: u32 = 1;
+/// Its bit among the modifiers.
+const CONTROL: u32 = 4;
 /// The smallest layout that Sway accepts.
 const KEYS: &str = "xkb_keymap {
     xkb_keycodes { include \"evdev\" };
@@ -74,9 +77,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                 pointer.frame();
                 pointer.button(time, RIGHT, ButtonState::Released);
             }
-            ["escape"] => {
-                keyboard.key(time, ESCAPE, KeyState::Pressed.into());
-                keyboard.key(time, ESCAPE, KeyState::Released.into());
+            ["escape"] => press(&keyboard, time, ESCAPE),
+            // By the number of the key.
+            ["key", key] => press(&keyboard, time, key.parse()?),
+            ["down", key] => keyboard.key(time, key.parse()?, KeyState::Pressed.into()),
+            ["up", key] => keyboard.key(time, key.parse()?, KeyState::Released.into()),
+            ["control", key] => {
+                keyboard.modifiers(CONTROL, 0, 0, 0);
+                press(&keyboard, time, key.parse()?);
+                keyboard.modifiers(0, 0, 0, 0);
             }
             _ => return Err("unknown action".into()),
         }
@@ -96,6 +105,12 @@ impl Dispatch<WlRegistry, GlobalListContents> for App {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+
+fn press(keyboard: &ZwpVirtualKeyboardV1, time: u32, key: u32) {
+    for state in [KeyState::Pressed, KeyState::Released] {
+        keyboard.key(time, key, state.into());
     }
 }
 

@@ -25,7 +25,9 @@ it is pasted.
 | Crate | Contains | Must not contain |
 |---|---|---|
 | `core` | Config, file names, the card stack, selection and cropping, messages, zbspwm's replies | Wayland, sockets, files, processes, the clock |
-| `znip` | Everything below, in one program | Decisions that could be tested in `core` |
+| `znip` | Everything below but the editor, in one program | Decisions that could be tested in `core` |
+| `edit` | `znip-edit`, the window to edit a capture | Anything about cards |
+| `png` | Reading and writing the PNG files of both | |
 
 [Code layout](code-layout.md) has the files, types and steps.
 
@@ -205,6 +207,27 @@ to wait for it, and what was copied before stays if it fails. Each copy makes a 
 source, because the protocol does not let one be used twice. smithay-client-toolkit does
 not cover this protocol, so znip uses it directly.
 
+## Editor
+
+`znip-edit CAPTURE RESULT` is a program of its own, so that its toolkit, a font and the
+memory for a window stay out of the daemon, and a crash of it costs no capture. It never
+writes to the capture. After Done it writes the result under an unfinished name, renames
+it, and ends with 0. If the window is closed it ends with 3 and leaves nothing. Closing
+it while it writes comes too late, and counts as Done. It only opens PNG files as znip
+writes them.
+
+What the user does becomes a list of edits, in pixels of the capture. Undo takes the last one
+away. A crop is one of them, and the others keep their places after it.
+
+The window and the result are drawn by the same code with `tiny-skia`, at different sizes,
+so what is shown is what is kept. egui only shows that picture, and the buttons. The
+capture is made smaller once for the window, and so is what is finished. While the user
+draws, only the newest edit is drawn again, which takes under 10 ms on a 5120×1440 monitor.
+
+Hide draws a black block on whole pixels, because blurred text can sometimes be read again.
+Text is one line and has an outline in a contrasting colour. Liberation Sans is in the
+program, under the SIL Open Font License.
+
 ## Dependencies
 
 | Crate | For |
@@ -213,6 +236,8 @@ not cover this protocol, so znip uses it directly.
 | `calloop` | The event loop, which smithay-client-toolkit uses too |
 | `tiny-skia` | Drawing |
 | `png` | PNG |
+| `eframe` | The window of the editor, with egui. Only in `znip-edit` |
+| `skrifa` | The outlines of letters. Only in `znip-edit` |
 | `toml`, `serde`, `serde_json` | Config and messages |
 | `jiff` | The time in file names |
 | `rustix` | Locks and sockets |

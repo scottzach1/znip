@@ -23,8 +23,8 @@ session() {
 	if [ -z "${CI:-}" ] && ! { command -v sway && command -v grim && command -v wl-paste; } >/dev/null; then
 		return 77
 	fi
-	# Cargo builds the helpers only when it runs all tests.
-	cargo build --quiet --locked --examples &&
+	# Cargo builds the helpers and the editor only when it runs all tests.
+	cargo build --quiet --locked --bins --examples &&
 		cargo test --quiet --locked --test session -- --ignored
 }
 format() { cargo fmt --check; }
