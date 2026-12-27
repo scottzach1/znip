@@ -215,7 +215,8 @@ fn cards_come_back_after_a_crash() {
     wait_for("both cards", || has_first(&sway) && has_second(&sway));
     assert_eq!(sway.kept().len(), 5);
     save(&mut sway);
-    wait_for("saved file", || sway.saved().len() == 1);
+    // The file is only complete once the capture no longer waits.
+    wait_for("saved file", || sway.kept().len() == 3);
     read(sway.saved()[0].to_str().unwrap()).has_window(0, 0, 641, 360);
     wait_for("one card", || !has_second(&sway));
     // The user asked for it, so this also ends the damaged one.
@@ -349,12 +350,14 @@ fn a_daemon_without_files_pauses_and_goes_on() {
 #[ignore = "needs sway"]
 fn quitting_while_copying_loses_nothing() {
     let sway = open();
-    // Until one was too late to copy, which about one in eight is.
+    // Until one was too late to copy. That is between those that are done and those that
+    // had not begun, so this goes to and fro there, however slow the computer is.
     let mut is_late = false;
-    for round in (0..24).cycle().take(240) {
+    let mut pause = Duration::from_millis(20);
+    for _ in 0..240 {
         sway.znip("clear").succeeds();
         let command = sway.start_znip("screen --copy --save");
-        std::thread::sleep(Duration::from_millis(round * 5));
+        std::thread::sleep(pause);
         sway.znip("quit").succeeds();
         let output = command.done();
         let errors = output.errors();
@@ -363,6 +366,7 @@ fn quitting_while_copying_loses_nothing() {
         if output.is_ok() {
             assert_eq!(kept, 0);
             read(&output.succeeds());
+            pause = pause.mul_f32(0.9);
         } else if errors.contains("cannot copy") {
             is_late = true;
             assert_eq!(kept, 2, "{errors}");
@@ -371,6 +375,7 @@ fn quitting_while_copying_loses_nothing() {
         } else {
             assert!(errors.contains("ended"), "{errors}");
             assert_eq!(kept, 0);
+            pause = pause.mul_f32(1.15);
         }
         if is_late {
             return;
