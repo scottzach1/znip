@@ -1,8 +1,8 @@
-//! A mouse for the tests. Reads `move X Y`, `press`, `release` and `right`, for a click,
-//! from its input, and prints a line when the compositor has done it. Sees only the first
-//! monitor, except with `over X Y WIDTH HEIGHT`, a place on all of them together, which
-//! have that size. It has a keyboard too: `escape`, or `key`, `control`, `down` and
-//! `up` with a number.
+//! A mouse for the tests. Reads `move X Y`, `press`, `release`, `right` for a click and
+//! `wheel` with steps upwards from its input, and prints a line when the compositor has
+//! done it. Sees only the first monitor, except with `over X Y WIDTH HEIGHT`, a place on
+//! all of them together, which have that size. It has a keyboard too: `escape`, or `key`,
+//! `control`, `down` and `up` with a number.
 
 use std::error::Error;
 use std::fs::File;
@@ -11,7 +11,7 @@ use std::time::Instant;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_keyboard::{KeyState, KeymapFormat};
 use wayland_client::protocol::wl_output::WlOutput;
-use wayland_client::protocol::wl_pointer::ButtonState;
+use wayland_client::protocol::wl_pointer::{Axis, AxisSource, ButtonState};
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
@@ -76,6 +76,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 pointer.button(time, RIGHT, ButtonState::Pressed);
                 pointer.frame();
                 pointer.button(time, RIGHT, ButtonState::Released);
+            }
+            // Steps of its wheel, upwards.
+            ["wheel", steps] => {
+                let steps: i32 = steps.parse()?;
+                pointer.axis_source(AxisSource::Wheel);
+                pointer.axis_discrete(time, Axis::VerticalScroll, f64::from(-15 * steps), -steps);
             }
             ["escape"] => press(&keyboard, time, ESCAPE),
             // By the number of the key.

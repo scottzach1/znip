@@ -1,13 +1,13 @@
 //! The window: a picture with a row of buttons above it, where no card can cover them.
 
 use crate::daemon::Daemon;
-use crate::edits::{Colour, Edits, Shape, Tool};
+use crate::edits::{Colour, Edit, Edits, Shape, Tool};
 use crate::paint;
 use eframe::egui::{
     self, Align, Button, CentralPanel, Color32, ColorImage, Context, CursorIcon, Event, FontData,
-    FontDefinitions, FontFamily, Frame, Key, Layout, Margin, Modifiers, Panel, Pos2, Rect,
-    RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, ViewportBuilder,
-    ViewportCommand,
+    FontDefinitions, FontFamily, Frame, Key, Layout, Margin, Modifiers, MouseWheelUnit, Panel,
+    Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
+    ViewportBuilder, ViewportCommand,
 };
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -21,11 +21,12 @@ use tiny_skia::{Pixmap, Point, Transform};
 use znip_core::geometry::{self, Size};
 use znip_core::picture::Picture;
 
-const TOOLS: [(Tool, &str, Key); 5] = [
+const TOOLS: [(Tool, &str, Key); 6] = [
     (Tool::Crop, "Crop", Key::C),
     (Tool::Arrow, "Arrow", Key::A),
     (Tool::Box, "Box", Key::B),
     (Tool::Text, "Text", Key::T),
+    (Tool::Number, "Number", Key::N),
     (Tool::Hide, "Hide", Key::H),
 ];
 const COLOURS: [(Colour, Key); 4] = [
@@ -42,6 +43,8 @@ const BAR: f32 = 52.0;
 const ROOM: f32 = 16.0;
 /// Small captures are shown larger, but not so much that they are a blur.
 const MAX_ZOOM: f32 = 3.0;
+/// How far a finger goes on a touchpad to count one further.
+const POINTS_PER_STEP: f32 = 30.0;
 
 /// Returns whether the user is done, and not only closed it.
 pub fn run(from: PathBuf, to: PathBuf, daemon: Option<Daemon>) -> Result<bool, String> {
@@ -57,7 +60,7 @@ pub fn run(from: PathBuf, to: PathBuf, daemon: Option<Daemon>) -> Result<bool, S
         viewport: ViewportBuilder::default()
             .with_app_id("znip-edit")
             .with_inner_size(window_size(size))
-            .with_min_inner_size([560.0, 240.0]),
+            .with_min_inner_size([720.0, 240.0]),
         ..Default::default()
     };
     let start = move |context: &eframe::CreationContext| -> Result<Box<dyn eframe::App>, _> {
@@ -96,7 +99,7 @@ fn window_size(picture: Size) -> Vec2 {
     let picture = Vec2::new(picture.width as f32, picture.height as f32);
     let room = Vec2::new(1600.0, 900.0);
     let shrunk = picture * (room / picture).min_elem().min(1.0);
-    shrunk.max(Vec2::new(640.0, 320.0)) + Vec2::new(2.0 * ROOM, 2.0 * ROOM + BAR)
+    shrunk.max(Vec2::new(720.0, 320.0)) + Vec2::new(2.0 * ROOM, 2.0 * ROOM + BAR)
 }
 
 /// The font and colours.
@@ -171,6 +174,8 @@ struct Open {
     canvas: Option<Canvas>,
     /// Where the pointer can draw: around the picture too, to reach its corners.
     room: Rect,
+    /// Part of a step of the wheel, as touchpads have smaller ones.
+    scrolled: f32,
 }
 
 /// The picture as it is shown. Only what is being drawn is new in every frame.
@@ -181,9 +186,9 @@ struct Canvas {
     place: Rect,
     /// The picture without edits, at this zoom.
     empty: Pixmap,
-    /// With all that are finished, of which there are `count`.
+    /// With all that are finished and shown, which are `drawn`.
     finished: Pixmap,
-    count: usize,
+    drawn: Vec<Edit>,
     texture: TextureHandle,
 }
 
@@ -254,6 +259,7 @@ impl Editor {
                         edits,
                         canvas: None,
                         room: Rect::NOTHING,
+                        scrolled: 0.0,
                     });
                 }
                 Some(Err(error)) => {
@@ -329,6 +335,7 @@ fn press(edits: &mut Edits, key: Key, repeat: bool, modifiers: Modifiers) -> Opt
         Key::Enter if modifiers.command => return Some(Act::Done),
         Key::Enter if edits.is_typing() => edits.finish(),
         Key::Backspace => edits.delete_letter(),
+        Key::Escape if edits.has_active_number() => edits.finish(),
         // Only closes the window if nothing is lost.
         Key::Escape if !edits.cancel() && edits.finished().is_empty() => {
             return Some(Act::Close);
@@ -359,7 +366,10 @@ fn buttons(
         if let Some(edits) = edits {
             for (tool, name, key) in TOOLS {
                 let button = Button::new(name).selected(edits.tool() == tool);
-                let hint = format!("Key: {}", key.name());
+                let mut hint = format!("Key: {}", key.name());
+                if tool == Tool::Number {
+                    hint += ". Click a number again, or scroll, to change it";
+                }
                 if ui.add(button).on_hover_text(hint).clicked() {
                     edits.choose(tool);
                 }
@@ -452,6 +462,14 @@ impl Open {
                         self.edits.drag(at);
                     }
                 }
+                Event::MouseWheel { unit, delta, .. } => {
+                    let steps = whole_steps(&mut self.scrolled, unit, delta.y);
+                    let pointer = context.input(|input| input.pointer.latest_pos());
+                    let pointer = pointer.filter(|pos| self.room.contains(*pos));
+                    if let Some(at) = pointer.and_then(at) {
+                        self.edits.scroll(at, steps);
+                    }
+                }
                 _ => {}
             }
         }
@@ -530,7 +548,7 @@ impl Open {
                 place: Rect::NOTHING,
                 finished: empty.clone(),
                 empty,
-                count: 0,
+                drawn: Vec::new(),
                 texture,
             });
         }
@@ -538,15 +556,16 @@ impl Open {
             return;
         };
         let view = canvas.view();
-        let finished = self.edits.finished();
-        if canvas.count > finished.len() {
+        let shown: Vec<_> = self.edits.shown().collect();
+        let old = shown.iter().copied().take(canvas.drawn.len());
+        if !old.eq(&canvas.drawn) {
             canvas.finished = canvas.empty.clone();
-            canvas.count = 0;
+            canvas.drawn.clear();
         }
-        for edit in finished.iter().skip(canvas.count) {
+        for edit in shown.into_iter().skip(canvas.drawn.len()) {
             paint::draw(&mut canvas.finished, edit, view);
+            canvas.drawn.push(edit.clone());
         }
-        canvas.count = finished.len();
         if !self.edits.take_change() && !is_new {
             return;
         }
@@ -561,6 +580,17 @@ impl Open {
         };
         canvas.texture.set(image, TextureOptions::NEAREST);
     }
+}
+
+/// Adds to what was scrolled before, and takes the whole steps from it.
+fn whole_steps(scrolled: &mut f32, unit: MouseWheelUnit, delta: f32) -> i32 {
+    *scrolled += match unit {
+        MouseWheelUnit::Point => delta / POINTS_PER_STEP,
+        _ => delta,
+    };
+    let steps = scrolled.trunc();
+    *scrolled -= steps;
+    steps as i32
 }
 
 impl Canvas {
@@ -620,6 +650,7 @@ mod tests {
     #[test]
     fn keys_choose_tools_and_colours() {
         let mut edits = edits();
+        assert!(edits.tool() == Tool::Arrow);
         for (tool, _, key) in TOOLS {
             assert_eq!(press(&mut edits, key, false, Modifiers::NONE), None);
             assert!(edits.tool() == tool);
@@ -659,6 +690,26 @@ mod tests {
         assert_eq!(escape(&mut edits, false), None);
         press(&mut edits, Key::Z, false, Modifiers::COMMAND);
         assert_eq!(escape(&mut edits, false), Some(Act::Close));
+    }
+
+    #[test]
+    fn small_scrolls_add_up() {
+        let mut scrolled = 0.0;
+        let mut points = |delta| whole_steps(&mut scrolled, MouseWheelUnit::Point, delta);
+        assert_eq!([20.0, 20.0, 25.0, -70.0].map(&mut points), [0, 1, 1, -2]);
+        assert_eq!(whole_steps(&mut 0.0, MouseWheelUnit::Line, 1.0), 1);
+    }
+
+    #[test]
+    fn escape_keeps_a_number() {
+        let mut edits = edits();
+        edits.choose(Tool::Number);
+        edits.press(at(10.0, 10.0));
+        for _ in 0..2 {
+            let act = press(&mut edits, Key::Escape, false, Modifiers::NONE);
+            assert_eq!(act, None);
+            assert_eq!(edits.finished().len(), 1);
+        }
     }
 
     #[test]

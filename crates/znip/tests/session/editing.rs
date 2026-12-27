@@ -4,7 +4,7 @@ use crate::hand::{
     LEFT, LOWER, TOP, click, close, crop, edit, has_editor, has_first, is_cropped, kept_picture,
     open, rest, save,
 };
-use crate::picture::{RED, read};
+use crate::picture::{RED, WHITE, read};
 use crate::sway::{Sway, wait_for};
 use std::time::Duration;
 
@@ -45,6 +45,32 @@ fn an_edited_capture_takes_the_place_of_the_first() {
     wait_for("saved file", || sway.kept().is_empty());
     let saved = read(sway.saved()[0].to_str().unwrap());
     assert!(saved.width.abs_diff(320) < 4 && saved.height.abs_diff(180) < 4);
+    assert_eq!(sway.notifications(), "");
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_number_counts_with_clicks_and_the_wheel() {
+    let mut sway = open();
+    sway.znip("screen").succeeds();
+    edit(&mut sway);
+    wait_for("picture", || sway.look().at(340, 280) == WHITE);
+    // N, and blue.
+    sway.mouse(&["key 49", "key 4", "move 400 250", "press", "release"]);
+    let around = |sway: &Sway| {
+        let screen = sway.look();
+        let places = (225..275).flat_map(|y| (375..425).map(move |x| (x, y)));
+        places.map(|(x, y)| screen.at(x, y)).collect::<Vec<_>>()
+    };
+    wait_for("number", || around(&sway).contains(&[10, 132, 255]));
+    let one = around(&sway);
+    sway.mouse(&["wheel 1"]);
+    wait_for("another number", || around(&sway) != one);
+    let two = around(&sway);
+    sway.mouse(&["wheel -1"]);
+    wait_for("the first number", || around(&sway) == one);
+    sway.mouse(&["press", "release"]);
+    wait_for("the second number", || around(&sway) == two);
     assert_eq!(sway.notifications(), "");
 }
 

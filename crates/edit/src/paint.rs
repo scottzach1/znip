@@ -19,7 +19,7 @@ pub const FONT: &[u8] = include_bytes!("LiberationSans-Bold.ttf");
 pub fn finish(picture: &Picture, edits: &Edits) -> Option<Picture> {
     let area = edits.area();
     let mut target = pixmap(&picture.crop(area))?;
-    for edit in edits.finished() {
+    for edit in edits.shown() {
         draw(&mut target, edit, view(area, 1.0));
     }
     let size = Size {
@@ -52,6 +52,9 @@ pub fn pixmap(picture: &Picture) -> Option<Pixmap> {
 /// Draws an edit, except for a crop.
 pub fn draw(target: &mut Pixmap, edit: &Edit, view: Transform) {
     let paint = solid(edit.colour);
+    let [red, green, blue] = edit.colour.map(u32::from);
+    let is_light = red * 3 + green * 6 + blue > 255 * 5;
+    let other = solid(if is_light { [0; 3] } else { [255; 3] });
     let line = Stroke {
         width: edit.width,
         line_cap: LineCap::Round,
@@ -85,11 +88,31 @@ pub fn draw(target: &mut Pixmap, edit: &Edit, view: Transform) {
         Shape::Text(at, text) => {
             if let Some(path) = letters(*at, text, edit.width).0 {
                 // So that it can be read on anything.
-                let [red, green, blue] = edit.colour.map(u32::from);
-                let is_light = red * 3 + green * 6 + blue > 255 * 5;
-                let other = if is_light { [0; 3] } else { [255; 3] };
-                target.stroke_path(&path, &solid(other), &line, view, None);
+                target.stroke_path(&path, &other, &line, view, None);
                 target.fill_path(&path, &paint, FillRule::Winding, view, None);
+            }
+        }
+        Shape::Number(at, number) => {
+            if let Some(circle) = PathBuilder::from_circle(at.x, at.y, edit.radius()) {
+                target.fill_path(&circle, &paint, FillRule::Winding, view, None);
+                let line = Stroke {
+                    width: edit.width / 2.0,
+                    ..Stroke::default()
+                };
+                target.stroke_path(&circle, &other, &line, view, None);
+            }
+            // More figures have to be smaller to fit.
+            let width = edit.width
+                * match number {
+                    0..=9 => 1.0,
+                    10..=99 => 0.85,
+                    _ => 0.6,
+                };
+            let text = number.to_string();
+            let half = (letters(*at, &text, width).1 - at.x) / 2.0;
+            let start = Point::from_xy(at.x - half, at.y);
+            if let Some(path) = letters(start, &text, width).0 {
+                target.fill_path(&path, &other, FillRule::Winding, view, None);
             }
         }
     }
@@ -328,6 +351,37 @@ mod tests {
         assert_eq!(pixel(&one, 27, 50), RED);
         assert!(count(&edited(write("HHH")), RED) > 2 * count(&one, RED));
         assert!(count(&edited(write("ÅЖ日")), RED) > 100);
+    }
+
+    #[test]
+    fn numbers_fit_into_their_circle() {
+        let number = |steps| {
+            edited(|edits| {
+                edits.choose(Tool::Number);
+                edits.press(at(100.0, 50.0));
+                edits.scroll(at(100.0, 50.0), steps);
+                edits.finish();
+            })
+        };
+        let radius = 3.0 * 5.5;
+        for picture in [number(0), number(87), number(887)] {
+            let (mut inside, mut white) = (0, 0);
+            for (x, y) in (0..200).flat_map(|x| (0..100).map(move |y| (x, y))) {
+                let away = at(x as f32 + 0.5, y as f32 + 0.5).distance(at(100.0, 50.0));
+                let pixel = pixel(&picture, x, y);
+                if away > radius + 2.0 {
+                    assert_eq!(pixel, GREY, "{x} {y}");
+                } else if away > radius - 2.0 {
+                    // The line around it.
+                } else if away > radius - 3.0 {
+                    assert_eq!(pixel, RED, "{x} {y}");
+                } else {
+                    inside += usize::from(pixel == RED);
+                    white += usize::from(pixel == [255; 3]);
+                }
+            }
+            assert!(inside > 100 && white > 20, "{inside} {white}");
+        }
     }
 
     #[test]

@@ -8,7 +8,9 @@ use std::time::Duration;
 /// The button of the editor, below its name.
 pub const DONE: (usize, usize) = (595, 37);
 /// Drags from beside the corner of the picture in the editor to its middle.
-pub const CROP: [&str; 5] = [
+pub const CROP: [&str; 6] = [
+    // C.
+    "key 46",
     "move 5 57",
     "press",
     "move 200 150",

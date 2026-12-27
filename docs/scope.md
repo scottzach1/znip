@@ -68,7 +68,7 @@ close_after_use = true    # after Copy, Save, or dropping it on a program
 | Region | Select on a frozen screen | M3 |
 | Picking | Click a window to capture it | M3 |
 | Monitors | Several, at different and fractional scales | M3 |
-| Editing | Crop, arrows, boxes, text and hiding, in a window that the card opens | M4 |
+| Editing | Crop, arrows, boxes, text, numbers and hiding, in a window that the card opens | M4 |
 | Dragging | Drag a card into a program | M4 |
 | Compositors | Sway and Hyprland | M4 |
 
