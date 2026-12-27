@@ -1,6 +1,6 @@
 # Code layout
 
-**Status:** agreed in #1. [Architecture](architecture.md) says what the parts do and why.
+**Status:** agreed in [#1](https://github.com/scottzach1/znip/issues/1). [Architecture](architecture.md) says what the parts do and why.
 This says where the code is, and what passes between the parts.
 
 ## Files

@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** agreed in #1. This describes znip as it is.
+**Status:** agreed in [#1](https://github.com/scottzach1/znip/issues/1). This describes znip as it is.
 
 ## Shape
 
@@ -67,7 +67,7 @@ Each frame needs `damage_buffer` for the whole buffer before `capture`. The fram
 **Staying out of the picture.** Cards would appear in a capture of the monitor, but
 not in one of a window. So znip first makes its surfaces fully transparent, and asks for
 the frame over the same connection. wlroots draws a new frame for a capture, and the
-change has arrived by then, so there is no need to wait for it to be on screen. In #8,
+change has arrived by then, so there is no need to wait for it to be on screen. In [#8](https://github.com/scottzach1/znip/issues/8),
 2,000 captures in headless river and 300 on the RTX 3080 never had the surface in them.
 A compositor that does not use wlroots has to be checked again.
 
@@ -139,7 +139,7 @@ capturing, or where windows are. The window manager knows.
 |---|---|
 | `query -T -n focused` | `client.identifier`, the same as in `ext-foreign-toplevel-list-v1`, and the app id. There is no `client` if a split has the focus, which is an error |
 | `query -T -m focused` | The rectangle of the focused monitor. Its place says which Wayland output it is, by `xdg-output`, because the user can change its name |
-| `query --placements` | The windows on screen from the bottom to the top, and where they are, for `--pick` and `select`. Not in bspwm, and in zbspwm since #73 there |
+| `query --placements` | The windows on screen from the bottom to the top, and where they are, for `--pick` and `select`. Not in bspwm, and in zbspwm since [#73](https://github.com/scottzach1/zbspwm/issues/73) there |
 
 `query -T` has the layout, but not which window covers another, which tab is on top, or
 where a floating or centered window really is, which is why zbspwm has `--placements`.
@@ -307,7 +307,7 @@ Checked on 2026-12-27 on the RTX 3080 with river 0.5.2 and wlroots 0.20.3.
 | river offers every protocol named here | Listed the globals of the running session |
 | Windows can be captured, also hidden ones | grim 1.5.0 with `-T`, on three of six windows |
 | The other three failed from grim's row size | Compared the traffic with the source of wlroots and grim. With rows of width × 3, windows 1055, 1271 and 3830 pixels wide work |
-| A capture of the 5120×1440 monitor takes 24 ms | The program from #8, with hiding a surface |
+| A capture of the 5120×1440 monitor takes 24 ms | The program from [#8](https://github.com/scottzach1/znip/issues/8), with hiding a surface |
 | PNG adds about 125 ms with the fastest compression in grim | The same, with `-l 1` |
 | zbspwm's identifier is the one for capturing | Compared both lists |
 

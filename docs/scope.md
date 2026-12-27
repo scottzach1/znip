@@ -113,7 +113,7 @@ close_after_use = true    # after Copy, Save, or dropping it on a program
 
 ## Decisions
 
-Agreed on 2026-12-27 in #1.
+Agreed on 2026-12-27 in [#1](https://github.com/scottzach1/znip/issues/1).
 
 1. **Compositors:** river first, then Sway and Hyprland. No GNOME or KDE.
 2. **`znip window` takes the focused window,** because that is the quickest from a
