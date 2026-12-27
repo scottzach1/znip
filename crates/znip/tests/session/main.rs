@@ -10,11 +10,17 @@
 
 mod capture;
 mod cards;
+mod copying;
+mod dragging;
+mod editing;
 mod editor;
+mod hand;
 mod pick;
+mod picture;
 mod region;
 mod select;
 mod sway;
+mod zbspwm;
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::PermissionsExt;

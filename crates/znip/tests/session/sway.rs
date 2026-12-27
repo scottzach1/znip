@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::picture::Picture;
+
 const DISPLAY: &str = "wayland-1";
 
 /// What the tests call the first monitor.
@@ -30,18 +32,6 @@ pub struct Sway {
     windows: Vec<Child>,
     pointer: Option<Child>,
     dir: PathBuf,
-}
-
-pub struct Picture {
-    width: usize,
-    rgb: Vec<u8>,
-}
-
-impl Picture {
-    pub fn at(&self, x: usize, y: usize) -> [u8; 3] {
-        let place = (y * self.width + x) * 3;
-        self.rgb[place..place + 3].try_into().unwrap()
-    }
 }
 
 /// A command that runs.
@@ -108,6 +98,26 @@ impl Sway {
         sway
     }
 
+    /// With a window that fills the screen, and the mouse at a place.
+    pub fn with_window(mouse: &str) -> Self {
+        let mut sway = Self::start();
+        sway.open("test");
+        sway.mouse(&[mouse]);
+        sway
+    }
+
+    /// With a window that fills the screen, called below, and a small one over it.
+    pub fn with_two_windows() -> Self {
+        let mut sway = Self::start();
+        sway.open("below");
+        sway.open("above");
+        sway.tell("floating enable, resize set 200 100, move position 200 100");
+        sway.wait_for_size(200, 100);
+        // Outside of both, once the lower one is not in the list.
+        sway.mouse(&["move 10 10"]);
+        sway
+    }
+
     pub fn stop(&mut self) {
         self.process.kill().unwrap();
         self.process.wait().unwrap();
@@ -154,8 +164,10 @@ impl Sway {
         command
     }
 
-    /// Does something with a mouse: `move X Y`, `press`, `release` or `right`, or
-    /// presses `escape`.
+    /// Does something with a mouse or a keyboard. `move X Y` is a place on the first
+    /// monitor, and `over X Y WIDTH HEIGHT` one among all, which are that large together.
+    /// `press`, `release` and `right` are for the buttons, and `key N`, `control N`, `down N`,
+    /// `up N` and `escape` for keys, by their number.
     pub fn mouse(&mut self, actions: &[&str]) {
         if self.pointer.is_none() {
             let mut helper = self.helper("pointer");
@@ -229,9 +241,10 @@ impl Sway {
         let mut parts = output.stdout.splitn(4, |&byte| byte == b'\n');
         let size = parts.nth(1).unwrap().to_vec();
         let size = String::from_utf8(size).unwrap();
-        let (width, _) = size.split_once(' ').unwrap();
+        let (width, height) = size.split_once(' ').unwrap();
         Picture {
             width: width.parse().unwrap(),
+            height: height.parse().unwrap(),
             rgb: parts.nth(1).unwrap().to_vec(),
         }
     }
@@ -430,6 +443,11 @@ impl Sway {
         self.start_znip(line).done()
     }
 
+    /// Starts a daemon with a command that does nothing else.
+    pub fn start_daemon(&self) {
+        self.znip("screen --output none").fails(1, "no monitor");
+    }
+
     /// What `notify-send` was called with.
     pub fn notifications(&self) -> String {
         fs::read_to_string(self.dir.join("notified")).unwrap_or_default()
@@ -479,7 +497,7 @@ impl Sway {
     }
 
     pub fn log(&self) -> String {
-        fs::read_to_string(self.dir.join("znip-wayland-1.log")).unwrap()
+        fs::read_to_string(self.dir.join(format!("znip-{DISPLAY}.log"))).unwrap()
     }
 
     pub fn kill_daemon(&self) {

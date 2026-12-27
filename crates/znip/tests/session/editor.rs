@@ -1,28 +1,9 @@
 //! Editing a capture in a window, which fills the screen here.
 
-use crate::capture::{decode, read};
+use crate::hand::{CROP, has_editor};
+use crate::picture::{BLACK, BLUE, GREEN, decode, read};
 use crate::sway::{Sway, wait_for};
 use std::path::{Path, PathBuf};
-
-const DONE: (usize, usize) = (595, 37);
-const BLACK: [u8; 3] = [0; 3];
-const GREEN: [u8; 3] = [0, 255, 0];
-const BLUE: [u8; 3] = [0, 0, 255];
-
-/// With a window that has a colour in every quarter.
-fn open() -> Sway {
-    let mut sway = Sway::start();
-    sway.open("test");
-    sway.mouse(&["move 10 10"]);
-    sway
-}
-
-fn wait_until_open(sway: &Sway) {
-    wait_for("editor", || {
-        let [red, _, blue] = sway.look().at(DONE.0, DONE.1);
-        red < 50 && blue > 200
-    });
-}
 
 /// A capture, and where the result goes.
 fn capture(sway: &Sway) -> (PathBuf, PathBuf) {
@@ -35,26 +16,19 @@ fn capture(sway: &Sway) -> (PathBuf, PathBuf) {
 #[test]
 #[ignore = "needs sway"]
 fn done_writes_what_was_edited() {
-    let mut sway = open();
+    let mut sway = Sway::with_window("move 10 10");
     let (from, to) = capture(&sway);
     let editor = sway.edit(&from, &to);
-    wait_until_open(&sway);
+    wait_for("editor", || has_editor(&sway));
     // From beside its corner to its middle, once in vain. 46 is C, 44 is Z and 35 is H.
-    let crop = [
-        "move 5 57",
-        "press",
-        "move 200 150",
-        "move 320 206",
-        "release",
-    ];
     // The quarter that is left has its own size: 160 to 480, and 114 to 294.
     let shown = |sway: &Sway| sway.look().at(200, 260);
     let before = shown(&sway);
-    sway.mouse(&crop);
+    sway.mouse(&CROP);
     wait_for("crop", || shown(&sway) != before);
     sway.mouse(&["control 44"]);
     wait_for("undo", || shown(&sway) == before);
-    sway.mouse(&crop);
+    sway.mouse(&CROP);
     wait_for("crop", || shown(&sway) != before);
     // The lower half of what is left.
     sway.mouse(&[
@@ -87,10 +61,10 @@ fn done_writes_what_was_edited() {
 #[test]
 #[ignore = "needs sway"]
 fn keys_are_for_the_text_while_typing() {
-    let mut sway = open();
+    let mut sway = Sway::with_window("move 10 10");
     let (from, to) = capture(&sway);
     let editor = sway.edit(&from, &to);
-    wait_until_open(&sway);
+    wait_for("editor", || has_editor(&sway));
     wait_for("picture", || sway.look().at(100, 280) == BLUE);
     // T, a click, H, Tab, Space, C, and Enter for too long.
     sway.mouse(&["key 20", "move 200 150", "press", "release"]);
@@ -121,15 +95,15 @@ fn has_unfinished(to: &Path) -> bool {
 #[test]
 #[ignore = "needs sway"]
 fn closing_the_editor_writes_nothing() {
-    let mut sway = open();
+    let mut sway = Sway::with_window("move 10 10");
     let (from, to) = capture(&sway);
     let before = std::fs::read(&from).unwrap();
     let editor = sway.edit(&from, &to);
-    wait_until_open(&sway);
+    wait_for("editor", || has_editor(&sway));
     sway.mouse(&["escape"]);
     editor.done().fails(3, "");
     let editor = sway.edit(&from, &to);
-    wait_until_open(&sway);
+    wait_for("editor", || has_editor(&sway));
     sway.tell("[app_id=znip-edit] kill");
     editor.done().fails(3, "");
     assert!(!to.exists());

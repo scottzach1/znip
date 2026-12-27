@@ -1,21 +1,14 @@
 //! Clicking a window or dragging over a part of the screen, with one command. The first
 //! window covers the screen, and the second one floats above its middle.
 
-use crate::capture::read;
-use crate::pick::{open, placements};
+use crate::picture::{RED, WHITE, is_dark, read};
 use crate::sway::{Started, Sway, wait_for};
+use crate::zbspwm::placements;
 use std::time::{Duration, Instant};
-
-const RED: [u8; 3] = [255, 0, 0];
-const WHITE: [u8; 3] = [255; 3];
 
 /// The line around a window.
 fn is_blue([red, green, blue]: [u8; 3]) -> bool {
     red < 100 && (100..160).contains(&green) && blue > 250
-}
-
-fn is_dark([red, green, blue]: [u8; 3]) -> bool {
-    (120..200).contains(&red) && green == 0 && blue == 0
 }
 
 /// Starts it with the pointer on the lower window.
@@ -35,7 +28,7 @@ fn select(sway: &mut Sway) -> Started {
 #[test]
 #[ignore = "needs sway"]
 fn a_click_captures_the_window() {
-    let mut sway = open();
+    let mut sway = Sway::with_two_windows();
     let command = select(&mut sway);
     sway.mouse(&["move 210 110"]);
     wait_for("window above", || {
@@ -61,7 +54,7 @@ fn a_click_captures_the_window() {
 #[test]
 #[ignore = "needs sway"]
 fn a_drag_captures_a_region_or_snaps_to_a_window() {
-    let mut sway = open();
+    let mut sway = Sway::with_two_windows();
     let command = select(&mut sway);
     sway.mouse(&["move 100 50", "press", "move 199 99"]);
     wait_for("region", || {
@@ -105,7 +98,7 @@ fn a_drag_captures_a_region_or_snaps_to_a_window() {
 #[test]
 #[ignore = "needs sway"]
 fn without_zbspwm_it_still_drags() {
-    let mut sway = open();
+    let mut sway = Sway::with_two_windows();
     // With znip running already, or it would still be starting.
     sway.znip("screen").succeeds();
     drags(&mut sway);

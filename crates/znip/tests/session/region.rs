@@ -1,25 +1,13 @@
 //! Selecting a part of the screen with a mouse.
 
-use crate::capture::{Saved, read};
+use crate::picture::{RED, is_dark, read};
 use crate::sway::{FIRST, SECOND, Started, Sway, wait_for};
 use std::time::{Duration, Instant};
-
-const RED: [u8; 3] = [255, 0, 0];
-
-fn open() -> Sway {
-    let mut sway = Sway::start();
-    sway.open("test");
-    sway.mouse(&["move 10 10"]);
-    sway
-}
 
 /// Starts a selection, and waits until the screen is darker.
 fn select(sway: &Sway, options: &str) -> Started {
     let command = sway.start_znip(&format!("region {options}"));
-    wait_for("selection", || {
-        let [red, green, blue] = sway.look().at(20, 20);
-        (120..200).contains(&red) && green == 0 && blue == 0
-    });
+    wait_for("selection", || is_dark(sway.look().at(20, 20)));
     command
 }
 
@@ -28,19 +16,10 @@ fn drag(sway: &mut Sway, from: (usize, usize), to: (usize, usize)) {
     sway.mouse(&["move 300 170", &format!("move {} {}", to.0, to.1)]);
 }
 
-/// Whether `part` is what `whole` has at a place.
-fn is_part(whole: &Saved, part: &Saved, x: usize, y: usize) -> bool {
-    let len = part.width * 3;
-    (0..part.height).all(|row| {
-        let from = ((y + row) * whole.width + x) * 3;
-        whole.rgb[from..from + len] == part.rgb[row * len..(row + 1) * len]
-    })
-}
-
 #[test]
 #[ignore = "needs sway"]
 fn a_region_is_what_was_selected() {
-    let mut sway = open();
+    let mut sway = Sway::with_window("move 10 10");
     let whole = read(&sway.znip("screen --save").succeeds());
     for (from, to) in [((100, 50), (399, 249)), ((399, 249), (100, 50))] {
         let command = select(&sway, "--save");
@@ -54,7 +33,7 @@ fn a_region_is_what_was_selected() {
         assert!(output.contains("/region_20"), "{output}");
         let part = read(&output);
         assert_eq!((part.width, part.height), (300, 200));
-        assert!(is_part(&whole, &part, 100, 50));
+        assert!(whole.has_part(&part, 100, 50));
         wait_for("end of selection", || sway.look().at(20, 20) == RED);
     }
 }
@@ -62,7 +41,7 @@ fn a_region_is_what_was_selected() {
 #[test]
 #[ignore = "needs sway"]
 fn it_shows_what_was_there_before_and_hides_cards() {
-    let mut sway = open();
+    let mut sway = Sway::with_window("move 10 10");
     sway.znip("screen").succeeds();
     // In the red part of the card, over blue.
     let has_card = |sway: &Sway| sway.look().at(76, 230) == RED;
@@ -81,7 +60,7 @@ fn it_shows_what_was_there_before_and_hides_cards() {
 #[test]
 #[ignore = "needs sway"]
 fn it_can_be_cancelled() {
-    let mut sway = open();
+    let mut sway = Sway::with_window("move 10 10");
     for action in ["escape", "right"] {
         let command = select(&sway, "");
         // No other capture can start meanwhile, nor does a click end it.
@@ -105,7 +84,7 @@ fn it_can_be_cancelled() {
 #[test]
 #[ignore = "needs sway"]
 fn nothing_leaves_a_selection_behind() {
-    let mut sway = open();
+    let mut sway = Sway::with_window("move 10 10");
     // Nobody waits for it any more.
     select(&sway, "").kill();
     wait_for("end of selection", || sway.look().at(20, 20) == RED);
@@ -130,12 +109,9 @@ fn nothing_leaves_a_selection_behind() {
 #[test]
 #[ignore = "needs sway"]
 fn a_monitor_that_sleeps_holds_nothing_up() {
-    let sway = open();
-    sway.tell("create_output");
-    wait_for("second monitor", || {
-        sway.znip("screen --output HEADLESS-2").is_ok()
-    });
-    sway.tell("output HEADLESS-2 power off");
+    let sway = Sway::with_window("move 10 10");
+    sway.plug_in("resolution 400x300 position 641 0");
+    sway.tell(&format!("output {SECOND} power off"));
     let start = Instant::now();
     let command = select(&sway, "");
     let elapsed = start.elapsed();
@@ -146,7 +122,7 @@ fn a_monitor_that_sleeps_holds_nothing_up() {
 #[test]
 #[ignore = "needs sway"]
 fn a_scaled_or_turned_monitor_gives_the_right_pixels() {
-    let mut sway = open();
+    let mut sway = Sway::with_window("move 10 10");
     // The size of the screen in the pixels of the mouse is always 641 by 360.
     for (scale, transform, width, height) in [
         ("1.25", "normal", 512, 288),
@@ -172,7 +148,7 @@ fn a_scaled_or_turned_monitor_gives_the_right_pixels() {
         );
         let mut places = (0..81).map(|n| (whole.width / 4 + n % 9, whole.height / 4 + n / 9));
         assert!(
-            places.any(|(x, y)| x >= 4 && y >= 4 && is_part(&whole, &part, x - 4, y - 4)),
+            places.any(|(x, y)| x >= 4 && y >= 4 && whole.has_part(&part, x - 4, y - 4)),
             "{scale} {transform}"
         );
     }
@@ -181,14 +157,10 @@ fn a_scaled_or_turned_monitor_gives_the_right_pixels() {
 #[test]
 #[ignore = "needs sway"]
 fn a_monitor_can_come_and_go() {
-    let mut sway = open();
-    sway.tell("create_output");
-    wait_for("second monitor", || {
-        sway.znip("screen --output HEADLESS-2").is_ok()
-    });
-    sway.znip("clear").succeeds();
+    let mut sway = Sway::with_window("move 10 10");
+    sway.plug_in("resolution 400x300 position 641 0");
     let command = select(&sway, "--save");
-    sway.tell("output HEADLESS-2 disable");
+    sway.tell(&format!("output {SECOND} disable"));
     drag(&mut sway, (10, 10), (59, 49));
     sway.mouse(&["release"]);
     let part = read(&command.done().succeeds());
@@ -204,7 +176,7 @@ fn a_monitor_can_come_and_go() {
 #[test]
 #[ignore = "needs sway"]
 fn another_monitor_gives_exactly_the_right_pixels() {
-    let mut sway = open();
+    let mut sway = Sway::with_window("move 10 10");
     sway.plug_in("resolution 1000x700 position 641 0");
     sway.open("other");
     // The place of 100 to 299 and 40 to 119 on it.
@@ -229,6 +201,6 @@ fn another_monitor_gives_exactly_the_right_pixels() {
         let (x, y, width, height) = pixels;
         let name = format!("{scale} {transform}");
         assert_eq!((part.width, part.height), (width, height), "{name}");
-        assert!(is_part(&whole, &part, x, y), "{name}");
+        assert!(whole.has_part(&part, x, y), "{name}");
     }
 }

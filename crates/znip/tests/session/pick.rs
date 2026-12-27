@@ -1,39 +1,9 @@
 //! Picking a window with a mouse. The first one covers the screen, and the second one
 //! floats above its middle.
 
-use crate::capture::read;
+use crate::picture::{RED, read};
 use crate::sway::{FIRST, SECOND, Started, Sway, wait_for};
-use serde_json::{Value, json};
-
-const RED: [u8; 3] = [255, 0, 0];
-
-/// zbspwm's answer about the windows of Sway, from the bottom to the top.
-pub fn placements(sway: &Sway) -> Vec<u8> {
-    let entries: Vec<Value> = sway
-        .windows_on_screen()
-        .iter()
-        .map(|window| {
-            json!({
-                "identifier": window["foreign_toplevel_identifier"],
-                "className": window["app_id"],
-                "rectangle": window["rect"],
-                "borderWidth": 0,
-            })
-        })
-        .collect();
-    json!(entries).to_string().into_bytes()
-}
-
-pub fn open() -> Sway {
-    let mut sway = Sway::start();
-    sway.open("below");
-    sway.open("above");
-    sway.tell("floating enable, resize set 200 100, move position 200 100");
-    sway.wait_for_size(200, 100);
-    // Outside of both, once the lower one is not in the list.
-    sway.mouse(&["move 10 10"]);
-    sway
-}
+use crate::zbspwm::placements;
 
 fn pick(sway: &Sway, options: &str) -> Started {
     let zbspwm = sway.stand_in(placements(sway));
@@ -55,7 +25,7 @@ fn wait_for_highlight(sway: &mut Sway) {
 #[test]
 #[ignore = "needs sway"]
 fn the_window_below_the_pointer_is_captured() {
-    let mut sway = open();
+    let mut sway = Sway::with_two_windows();
     let command = pick(&sway, "--save");
     wait_for_highlight(&mut sway);
     // Not on the one above it.
@@ -88,7 +58,7 @@ fn the_window_below_the_pointer_is_captured() {
 #[test]
 #[ignore = "needs sway"]
 fn picking_without_a_monitor_fails() {
-    let sway = open();
+    let sway = Sway::with_two_windows();
     // With znip running already, or it would still be starting.
     sway.znip("screen").succeeds();
     let zbspwm = sway.stand_in(placements(&sway));
@@ -102,7 +72,7 @@ fn picking_without_a_monitor_fails() {
 #[test]
 #[ignore = "needs sway"]
 fn picking_can_fail_or_be_cancelled() {
-    let mut sway = open();
+    let mut sway = Sway::with_two_windows();
     for action in ["escape", "right"] {
         let command = pick(&sway, "");
         wait_for_highlight(&mut sway);
@@ -128,7 +98,7 @@ fn picking_can_fail_or_be_cancelled() {
 #[test]
 #[ignore = "needs sway"]
 fn a_window_on_another_monitor_can_be_picked() {
-    let mut sway = open();
+    let mut sway = Sway::with_two_windows();
     sway.plug_in("resolution 1000x700 scale 2 position 641 0");
     sway.open("other");
     let command = pick(&sway, "--save");
