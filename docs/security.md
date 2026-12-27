@@ -10,7 +10,7 @@ can include passwords and private messages.
 | Threat | Response | Issue |
 |---|---|---|
 | Another user reading captures | Waiting captures and the socket live in `$XDG_RUNTIME_DIR`, with access for the owner only. Saved files get mode 0600. znip does not start unless that directory belongs to the user and gives others no access, and never falls back to `/tmp`. The folder for waiting captures has mode 0700 and must not be a link | #5, #7, #11 |
-| A program that chooses its app id to write somewhere else | An app id only becomes part of a file name. `/`, control characters and leading dots are replaced, and the length is limited | #7 |
+| A program that chooses its app id to write somewhere else | An app id only becomes part of a file name. `/` and control characters are replaced, dots, `-` and spaces at the start are left out, and the length is limited | #7 |
 | `$WAYLAND_DISPLAY` that points somewhere else | Accept it only as a plain file name, as zbspwm does | #5 |
 | Overwriting a file | Create new files only, and add a number if the name is taken | #7 |
 | Running code from an app id | znip never runs a shell. It starts only itself, `znip-edit` from its own folder, and `notify-send`, with `--` before the message. Notifications can have markup, so `&` and `<` are escaped in them | #2, #5 |

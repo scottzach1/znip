@@ -1,7 +1,7 @@
 # Code layout
 
 **Status:** agreed in #1. [Architecture](architecture.md) says what the parts do and why.
-This says where the code goes, what passes between the parts, and the order of work.
+This says where the code is, and what passes between the parts.
 
 ## Files
 
@@ -16,15 +16,19 @@ crates/core/src/          no Wayland, sockets, files, processes or clock
                           and on which monitors they may be seen
   selection.rs            Selection: from pointer events to a rectangle
   bspwm.rs                questions for zbspwm, and reading its answers
+  windows.rs              which window is at a place, or meant by a drag
   waiting.rs              what is kept about a waiting capture, and the 500 MB
 
 crates/znip/src/
   main.rs                 picks the command or the daemon
   cli.rs                  arguments, exit codes
-  client.rs               reaching or starting the daemon, the editor, notify-send
+  client.rs               what a command does: reaching the daemon, telling the user
+  programs.rs             starting the daemon, the editor and notify-send
   daemon.rs               App, the event loop, and doing what the cards decide
   jobs.rs                 the steps from a command to a card
-  socket.rs               lock, listener, reading requests, sending replies
+  editing.rs              a card while its editor is open
+  session.rs              where the files for a compositor are, and the lock
+  socket.rs               listener, reading requests, sending replies
   wayland.rs              globals, monitors, and the traits of the toolkit
   capture.rs              frames of monitors or a window
   card_view.rs            the surface with the cards
@@ -91,24 +95,28 @@ so that rule 3 of the [scope](scope.md#principles) can be tested without a compo
 ## One capture
 
 ```
- Request
-    |
- Asking      worker asks zbspwm for the window or monitor
-    |        (only for a window, select, or a screen if there are several and no --output)
- Capturing   session, buffer and frame; of every monitor for a region
-    |
- Selecting   frozen picture, windows, pointer            (region, pick, select)
-    |
- worker: turn, crop, thumbnail -> a card
+ Asking      a worker asks zbspwm for the focused window or monitor, or for all windows
+ Capturing   session, buffer and frame, of a monitor or a window
+ Freezing    the same for every monitor at once
+ Selecting   the surfaces, and what the pointer does on them
+ Reading     a worker turns and crops the picture, and makes the thumbnail
 ```
+
+| Target | Steps |
+|---|---|
+| `screen` | Capturing, Reading. With several monitors and no `--output`, Asking comes first |
+| `window` | Asking, Capturing, Reading |
+| `window --pick` | Asking, Selecting, Capturing, Reading |
+| `region` | Freezing, Selecting, Reading |
+| `select` | Asking, Freezing, Selecting, Reading. After a click on a window, Capturing comes before Reading |
 
 Here the job ends, and the card owns the rest: a worker makes the PNG, and the command
 gets its reply once that is in the waiting folder and, with `--copy` or `--save`, that is
-done too. `--pick` selects before it captures: Asking, Selecting, Capturing. `select`
-asks, captures and selects, and then captures again if a window was meant.
+done too.
 
 Only one job runs at a time. Up to five more wait their turn, and any after that are
-refused. While the user selects, all are.
+refused. While the user selects, all are. No job starts while three pictures are still
+being compressed, as each takes up to 500 MB.
 
 Each step is a variant of `enum Step` with the data that it needs, so that a buffer or
 surface cannot outlive its step. Every step but Selecting has five seconds. `select` asks
@@ -134,9 +142,8 @@ The event loop owns everything from Wayland. Workers get owned data, such as a
 `Picture` or a file descriptor, and send back a `Finished` value through a calloop
 channel. There are no locks but the one of the log, and all they share is the open file of a
 copied capture, which nobody changes, and how many programs paste. Each piece of work has its own thread,
-because there are never more than a few. Each has a guard that sends
-`Finished::Died` when it is dropped without a result, so that a panic is a failure like
-any other.
+because there are never more than a few. Each has a guard that sends a
+`Finished` without a result if the work panics, so that this is a failure like any other.
 
 `znip quit` and the end of the compositor do this:
 
@@ -151,22 +158,3 @@ Functions return `Result<_, String>` with a message for the user, as in zbspwm. 
 in the program needs to tell errors apart, except the three kinds in `Failure`. A lost
 compositor is the one error that ends the daemon. Trouble with a client only ends its
 connection.
-
-## Order of work
-
-Each line is a pull request. They are reviewed and merged one after the other.
-
-| Pull request | Issues | Works afterwards |
-|---|---|---|
-| Checks, rules and CI | #2 | `dev/check.sh` |
-| Config, file names, messages, zbspwm's answers | #4, #7 | Tests only |
-| Daemon and commands: start, lock, quit, versions | #5 | `znip quit`, and starting two at once |
-| Capturing and saving, with the headless tests | #3, #4, #6, #7, #8 | `znip screen` and `znip window` save a file |
-| Waiting folder and cards, with Save, Close, `znip clear` and restarts | #9, #11 | Captures wait in the corner |
-| Copy | #10 | The main feature |
-| Region | #12, #32 | `znip region` and `znip select` |
-| Scales, rotation, several monitors | #14 | |
-| Picking | #13 | `znip window --pick`, once zbspwm can answer |
-| Security review of everything | #15 | Ready for daily use |
-| Dragging | #17 | |
-| Sway, Hyprland | #18, #19 | |

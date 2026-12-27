@@ -34,7 +34,7 @@ const COLOURS: [(Colour, Key); 4] = [
     ([10, 132, 255], Key::Num3),
     ([255, 255, 255], Key::Num4),
 ];
-/// The same as on the cards.
+/// For the tool in use, and Done.
 const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
 const BACK: Color32 = Color32::from_rgb(30, 30, 32);
 const BAR: f32 = 52.0;

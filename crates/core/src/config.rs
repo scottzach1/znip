@@ -123,10 +123,14 @@ mod tests {
 
     #[test]
     fn the_example_in_the_docs_is_the_default() {
-        let docs = include_str!("../../../docs/scope.md");
-        let example = docs.split("```toml\n").nth(1).unwrap();
-        let example = example.split("```").next().unwrap();
-        assert_eq!(Config::read(example.as_bytes()), Ok(Config::default()));
+        for docs in [
+            include_str!("../../../docs/scope.md"),
+            include_str!("../../../README.md"),
+        ] {
+            let example = docs.split("```toml\n").nth(1).unwrap();
+            let example = example.split("```").next().unwrap();
+            assert_eq!(Config::read(example.as_bytes()), Ok(Config::default()));
+        }
     }
 
     #[test]

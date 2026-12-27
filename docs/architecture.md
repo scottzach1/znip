@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** agreed in #1. Details may change as M1 tests the assumptions.
+**Status:** agreed in #1. This describes znip as it is.
 
 ## Shape
 
@@ -15,10 +15,10 @@
                                       +-> store (waiting captures, saved files)
 ```
 
-There is one program. The command that a hotkey starts sends a request to a
-background process and waits for the result. That process has to stay, because it
-draws the cards, and on Wayland the program that copied something must be there when
-it is pasted.
+The command that a hotkey starts sends a request to a background process and waits for
+the result. That process has to stay, because it draws the cards, and on Wayland the
+program that copied something must be there when it is pasted. Both are the same program.
+The editor is another one.
 
 ## Crates
 
@@ -26,7 +26,7 @@ it is pasted.
 |---|---|---|
 | `core` | Config, file names, the card stack, selection and cropping, messages, zbspwm's replies | Wayland, sockets, files, processes, the clock |
 | `znip` | Everything below but the editor, in one program | Decisions that could be tested in `core` |
-| `edit` | `znip-edit`, the window to edit a capture | Anything about cards |
+| `edit` | `znip-edit`, the window to edit a capture | What happens to the card. It only tells the daemon which one is done |
 | `png` | Reading and writing the PNG files of both | |
 
 [Code layout](code-layout.md) has the files, types and steps.
@@ -276,7 +276,8 @@ program, under the SIL Open Font License.
 | Crate | For |
 |---|---|
 | `wayland-client`, `wayland-protocols`, `smithay-client-toolkit` | Wayland |
-| `calloop` | The event loop, which smithay-client-toolkit uses too |
+| `calloop`, `calloop-wayland-source` | The event loop, which smithay-client-toolkit uses too |
+| `wayland-backend` | Only so that a connection that breaks is not reported with `eprintln!`, which can panic |
 | `tiny-skia` | Drawing |
 | `png` | PNG |
 | `eframe` | The window of the editor, with egui. Only in `znip-edit` |
@@ -315,7 +316,7 @@ Checked on 2026-12-27 on the RTX 3080 with river 0.5.2 and wlroots 0.20.3.
 | Risk | Response |
 |---|---|
 | Cards appear in captures after an update of wlroots | The headless test looks for them |
-| Trouble with NVIDIA | Real session test in M1 |
+| Trouble with NVIDIA after an update | Real session test |
 | The capture protocol is still in staging and could change | Only `capture` uses it. Changes that break it get a new name |
 | zbspwm changes its replies | The river test uses the real one |
 | Frozen pictures of large monitors need a lot of memory | They exist only while selecting. River uses 3 bytes for a pixel, so 5120×1440 needs 22 MB |

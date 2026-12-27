@@ -5,9 +5,9 @@ save them, like CleanShot on macOS. You start it from a hotkey.
 
 ## Status
 
-Ready to try, but not yet used for real work. It has been tested on one monitor
-without scaling. Several monitors, fractional scales and a security review come next.
-It is made for [river](https://codeberg.org/river/river) with
+Works, and has just come into daily use. Several monitors, scales and turned
+monitors are tested automatically, but not yet on real ones. It is made for
+[river](https://codeberg.org/river/river) with
 [zbspwm](https://github.com/scottzach1/zbspwm).
 
 ## Installing it
@@ -62,8 +62,31 @@ float, add this to your `bspwmrc`:
 bspc rule -a znip-edit state=floating center=on
 ```
 
-`--copy` and `--save` do that at once, without a click. Without a config, files go to
-`~/Pictures/Screenshots`. [docs/scope.md](docs/scope.md) has every command and setting.
+`--copy` and `--save` do that at once, without a click. [docs/scope.md](docs/scope.md)
+has every command.
+
+## Settings
+
+They are in `~/.config/znip/config.toml`, which you make yourself. Without it, or for
+what it leaves out, these count:
+
+```toml
+[save]
+directory = "~/Pictures/Screenshots"
+filename = "{app}_%Y-%m-%d_%H-%M-%S"  # {app} is "screen" or "region" without a window
+
+[after_capture]
+copy = false
+save = false
+
+[cards]
+position = "bottom-left"  # or bottom-right, top-left, top-right
+max_visible = 5           # older ones wait out of sight
+timeout = 0               # seconds until a card closes, 0 for never
+close_after_use = true    # after Copy, Save, or dropping it on a program
+```
+
+A change counts from the next capture on. The folder is made when it is first needed.
 
 ## How it works
 

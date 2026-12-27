@@ -61,7 +61,7 @@ close_after_use = true    # after Copy, Save, or dropping it on a program
 | Area | What | Milestone |
 |---|---|---|
 | Capture | The focused monitor, and the focused window even if something covers it | M1 |
-| Saving | Folder and file name from the config. Until there are cards, every capture is saved | M1 |
+| Saving | Folder and file name from the config | M1 |
 | Cards | Stacked in a corner, with Copy, Save and Close | M2 |
 | Clipboard | Pasting works after the card is gone | M2 |
 | Restart | Unsaved captures survive a restart or crash of znip, but not a logout | M2 |
