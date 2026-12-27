@@ -3,7 +3,7 @@
 use crate::log::log;
 use jiff::ZonedDateTime;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
+use std::io::{BufReader, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use znip_core::cards::CardId;
@@ -23,7 +23,8 @@ const MAX_DRAGGED_BYTES: u64 = 100_000_000;
 const MAX_ID: CardId = 1 << 60;
 
 /// The folder for captures that wait, each with a PNG and a JSON file. A capture is only
-/// there once its PNG is, which gets its name when it is complete.
+/// there once its PNG is, which gets its name when it is complete. Another folder has the
+/// recordings, each with an MP4 file too. Their PNG is a small picture for the card.
 #[derive(Clone)]
 pub struct Folder(PathBuf);
 
@@ -32,7 +33,7 @@ impl Folder {
     /// for the daemon that holds the lock.
     pub fn open(path: PathBuf) -> Result<Self, String> {
         let error = |error: std::io::Error| format!("cannot use the waiting folder: {error}");
-        match DirBuilder::new().mode(0o700).create(&path) {
+        match DirBuilder::new().recursive(true).mode(0o700).create(&path) {
             Err(failed) if failed.kind() != ErrorKind::AlreadyExists => return Err(error(failed)),
             _ => {}
         }
@@ -48,7 +49,7 @@ impl Folder {
             let ending = path.extension().and_then(|ending| ending.to_str());
             // An editor may still be writing the result for a capture that is there.
             let is_unfinished = match ending {
-                Some("part" | "json" | "edit") => {
+                Some("part" | "json" | "edit" | "mp4") => {
                     let name = path.file_name().and_then(|name| name.to_str());
                     let (id, kind) = name.and_then(|name| name.split_once('.')).unzip();
                     let picture = id.map(|id| path.with_file_name(format!("{id}.png")));
@@ -99,6 +100,18 @@ impl Folder {
         self.0.join(format!("{id}.png"))
     }
 
+    /// The file of a recording.
+    pub fn video(&self, id: CardId) -> PathBuf {
+        self.0.join(format!("{id}.mp4"))
+    }
+
+    /// Fails if the disk with this folder is nearly full.
+    pub fn check_disk(&self) -> Result<(), String> {
+        let found = rustix::fs::statvfs(&self.0);
+        let found = found.map_err(|error| format!("cannot use the folder: {error}"))?;
+        waiting::check_disk(found.f_bavail.saturating_mul(found.f_frsize))
+    }
+
     fn about(&self, id: CardId) -> PathBuf {
         self.0.join(format!("{id}.json"))
     }
@@ -110,15 +123,17 @@ impl Folder {
     }
 
     /// Makes a file that another program can keep using after the card is gone. A copy,
-    /// as the program may change it.
+    /// as the program may change it, except for a recording.
     pub fn lend(&self, id: CardId, number: u64, stem: &str) -> Result<PathBuf, String> {
         let error = |error: std::io::Error| format!("cannot drag the capture: {error}");
-        let mut from = File::open(self.picture(id)).map_err(error)?;
+        let video = self.video(id);
+        let is_video = video.exists();
+        let from = if is_video { video } else { self.picture(id) };
         let entries = fs::read_dir(self.dragged()).into_iter().flatten().flatten();
         let number_of = |entry: fs::DirEntry| entry.file_name().to_str()?.parse().ok();
         let mut numbers: Vec<u64> = entries.filter_map(number_of).collect();
         numbers.sort_unstable();
-        let mut total = from.metadata().map_err(error)?.len();
+        let mut total = fs::metadata(&from).map_err(error)?.len();
         // The newest first, and with this one.
         for (count, &old) in (2..).zip(numbers.iter().rev()) {
             let files = fs::read_dir(self.dragged().join(old.to_string()));
@@ -133,16 +148,24 @@ impl Folder {
         let mut options = DirBuilder::new();
         options.recursive(true).mode(0o700);
         options.create(&folder).map_err(error)?;
-        let path = folder.join(format!("{stem}.png"));
-        let mut options = OpenOptions::new();
-        let options = options.write(true).create_new(true).mode(0o600);
-        let copied = options
-            .open(&path)
-            .and_then(|mut to| std::io::copy(&mut from, &mut to));
-        if let Err(failed) = copied {
+        let copied = if is_video {
+            // It can be large, and this is no moment to wait. So it is the same file.
+            let path = folder.join(format!("{stem}.mp4"));
+            fs::hard_link(from, &path).map(|()| path)
+        } else {
+            let path = folder.join(format!("{stem}.png"));
+            let mut options = OpenOptions::new();
+            let options = options.write(true).create_new(true).mode(0o600);
+            let copy = || {
+                std::io::copy(&mut File::open(from)?, &mut options.open(&path)?)?;
+                Ok(path)
+            };
+            copy()
+        };
+        let path = copied.map_err(|failed| {
             self.take_back(number);
-            return Err(error(failed));
-        }
+            error(failed)
+        })?;
         Ok(path)
     }
 
@@ -191,6 +214,17 @@ impl Folder {
         result
     }
 
+    /// Keeps what is known about a recording once it is over.
+    pub fn update(&self, id: CardId, about: &Waiting) -> Result<(), String> {
+        let unfinished = self.0.join(format!("{id}.part"));
+        let about = serde_json::to_vec(about).map_err(|error| error.to_string())?;
+        let mut options = OpenOptions::new();
+        let options = options.write(true).create(true).truncate(true).mode(0o600);
+        let mut file = options.open(&unfinished).map_err(|e| e.to_string())?;
+        file.write_all(&about).map_err(|error| error.to_string())?;
+        fs::rename(unfinished, self.about(id)).map_err(|error| error.to_string())
+    }
+
     /// Reads a capture from before a restart. What is known about it may be missing,
     /// as only the picture cannot be replaced.
     pub fn read(&self, id: CardId) -> Result<(Picture, Option<Waiting>), String> {
@@ -232,7 +266,12 @@ impl Folder {
     /// Deletes a capture, which may be there or not.
     pub fn remove(&self, id: CardId) {
         // The picture first, as the rest means nothing without it.
-        for path in [self.picture(id), self.about(id), self.result(id)] {
+        for path in [
+            self.picture(id),
+            self.video(id),
+            self.about(id),
+            self.result(id),
+        ] {
             match fs::remove_file(path) {
                 Err(error) if error.kind() != ErrorKind::NotFound => {
                     log(&format!("cannot delete a capture: {error}"));
@@ -240,6 +279,40 @@ impl Folder {
                 _ => {}
             }
         }
+    }
+}
+
+/// Whether an MP4 file has its index. That is only written at the end, and nothing can
+/// play the file without it.
+pub fn is_complete(video: &Path) -> std::io::Result<bool> {
+    let mut file = File::open(video)?;
+    loop {
+        // A box has its size and kind at the start, and a large one another size after it.
+        let mut start = [0; 16];
+        match file.read_exact(&mut start[..8]) {
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(false),
+            result => result?,
+        }
+        let [a, b, c, d, kind @ ..] = start.first_chunk::<8>().copied().unwrap_or_default();
+        if kind == *b"moov" {
+            return Ok(true);
+        }
+        let (size, read) = match u32::from_be_bytes([a, b, c, d]) {
+            1 => {
+                file.read_exact(&mut start[8..])?;
+                let size = start.last_chunk::<8>().copied().unwrap_or_default();
+                (u64::from_be_bytes(size), 16)
+            }
+            size => (size.into(), 8),
+        };
+        // One that goes on to the end is not from ffmpeg.
+        let rest = size
+            .checked_sub(read)
+            .and_then(|rest| i64::try_from(rest).ok());
+        let Some(rest) = rest else {
+            return Ok(false);
+        };
+        file.seek(SeekFrom::Current(rest))?;
     }
 }
 
@@ -285,11 +358,12 @@ pub fn stem(config: &Config, about: &Waiting) -> Result<String, String> {
 pub fn save(
     directory: &Path,
     stem: &str,
+    ending: &str,
     write: impl FnOnce(&mut BufWriter<File>) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
     let error = |error: std::io::Error| format!("cannot save in {}: {error}", directory.display());
     fs::create_dir_all(directory).map_err(error)?;
-    let (file, path) = create(directory, stem).map_err(error)?;
+    let (file, path) = create(directory, stem, ending).map_err(error)?;
     let mut file = BufWriter::new(file);
     let written = write(&mut file).and_then(|()| file.flush().map_err(error));
     if let Err(error) = written {
@@ -300,7 +374,7 @@ pub fn save(
 }
 
 /// Makes a file that did not exist, with a number if the name is taken.
-fn create(directory: &Path, stem: &str) -> std::io::Result<(File, PathBuf)> {
+fn create(directory: &Path, stem: &str, ending: &str) -> std::io::Result<(File, PathBuf)> {
     let mut options = OpenOptions::new();
     let options = options.write(true).create_new(true).mode(0o600);
     let mut count = 1;
@@ -310,7 +384,7 @@ fn create(directory: &Path, stem: &str) -> std::io::Result<(File, PathBuf)> {
         } else {
             String::new()
         };
-        let path = directory.join(format!("{stem}{number}.png"));
+        let path = directory.join(format!("{stem}{number}.{ending}"));
         match options.open(&path) {
             Err(error) if error.kind() == ErrorKind::AlreadyExists && count < 10_000 => count += 1,
             result => return result.map(|file| (file, path)),
@@ -336,7 +410,7 @@ mod tests {
             let write = |file: &mut BufWriter<File>| {
                 file.write_all(text.as_bytes()).map_err(|e| e.to_string())
             };
-            super::save(&dir.join("new/folder"), "a", write).unwrap()
+            super::save(&dir.join("new/folder"), "a", "png", write).unwrap()
         };
         let first = save("1");
         // Nor through a link to a file that is not there.
@@ -457,7 +531,7 @@ mod tests {
     #[test]
     fn a_failure_leaves_no_file() {
         let dir = folder("failure");
-        let result = save(&dir, "a", |file| {
+        let result = save(&dir, "a", "png", |file| {
             file.write_all(b"half").map_err(|e| e.to_string())?;
             Err("no".into())
         });
@@ -489,6 +563,7 @@ mod tests {
             subject: "app".into(),
             taken: "now".into(),
             output: "DP-1".into(),
+            video: None,
         };
         for id in [12, 9, 101] {
             folder.write(id, &picture, &about).unwrap();

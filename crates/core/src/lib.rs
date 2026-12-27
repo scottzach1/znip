@@ -8,6 +8,7 @@ pub mod geometry;
 pub mod message;
 pub mod name;
 pub mod picture;
+pub mod recording;
 pub mod selection;
 pub mod waiting;
 pub mod windows;

@@ -34,7 +34,9 @@ It is built for keyboard-driven tiling Wayland setups, specifically [river](http
 
 **Drag and drop.** Drag a card straight into a chat client, file manager, or terminal. The target receives a PNG file (or image data) and the card closes once the drop finishes.
 
-**Safe persistence.** Waiting captures live in `$XDG_RUNTIME_DIR` and come back if the background daemon restarts, though they are cleared on logout.
+**Screen recording.** `znip record` records the window you click or the region you drag out. Run it again, or click the red control next to the region, and the video is a card too: copy it, save it, or drag it into a chat.
+
+**Safe persistence.** Waiting captures live in `$XDG_RUNTIME_DIR` and come back if the background daemon restarts, though they are cleared on logout. Recordings wait on disk and also survive a reboot.
 
 ## Status and known limits
 
@@ -60,6 +62,7 @@ See [docs/scope.md](docs/scope.md#known-limits) for the full list of known limit
 - **Arch Linux**, or another x86_64 distribution if you [build it yourself](CONTRIBUTING.md#building)
 - **A supported Wayland compositor**: river 0.5.2+ with a current [zbspwm](https://github.com/scottzach1/zbspwm) for full support, or Sway / another compositor implementing `ext-image-copy-capture-v1` and `wlr-layer-shell` for screen and region capture
 - **OpenGL** for the `znip-edit` editor window
+- **`ffmpeg`** (optional, needed to record)
 - **`libnotify`** and a notification daemon (optional, needed to show error notifications when `znip` is invoked from a hotkey)
 
 ## Installing
@@ -114,6 +117,10 @@ Bind `znip` commands to hotkeys in your compositor or hotkey daemon. With `zbspw
 super + shift + s
 	znip select
 
+# Record a window or a region; press it again to stop
+super + shift + r
+	znip record
+
 # Focused window, or hold ctrl to click a window
 super + {_,ctrl + }Print
 	znip window {_,--pick}
@@ -129,6 +136,7 @@ On Sway, where only screens and regions can be captured, add to your config:
 
 ```
 bindsym Mod4+Shift+s exec znip region
+bindsym Mod4+Shift+r exec znip record
 bindsym Print exec znip screen
 ```
 
@@ -142,9 +150,18 @@ bindsym Print exec znip screen
 
 Waiting cards survive a daemon restart, but are cleared when you log out.
 
+### Recording
+
+`znip record` lets you click a window or drag out a region while the screen goes on. A red frame and a control with the time stay around it, outside of the video. Click the control, or run `znip record` again, to stop.
+
+- The result is an MP4 file (H.264) with the mouse pointer. There is no sound yet.
+- The video shows a fixed part of the screen: if a window moves away, the recording does not follow it, and whatever covers it is recorded too.
+- If the region fills the whole monitor, there is no room for the control, so use the hotkey to stop.
+- **Copy** puts the file on the clipboard for chat apps, browsers and file managers. A recording cannot be edited.
+
 ### Editing a capture
 
-Click the pencil icon on any card to open `znip-edit`:
+Click the pencil icon on the card of a screenshot to open `znip-edit`:
 
 - **Tools:** `c` Crop, `a` Arrow, `b` Box, `t` Text, `n` Number, `h` Hide (solid black redaction)
 - **Numbers:** each click places the next number in a circle. Click a number again to count it up, or scroll to change it either way; the next one continues from there.
@@ -177,6 +194,10 @@ position = "bottom-left"  # or bottom-right, top-left, top-right
 max_visible = 5           # older ones wait out of sight
 timeout = 0               # seconds until a card closes, 0 for never
 close_after_use = true    # after Copy, Save, or dropping it on a program
+
+[recording]
+directory = "~/Videos/Recordings"
+fps = 30                  # up to 60
 ```
 
 Changes take effect on the next capture and update open cards as well. The save directory is created automatically when needed.

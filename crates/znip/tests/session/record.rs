@@ -1,0 +1,360 @@
+//! Recording a window or a part of the screen.
+
+use crate::picture::{BLUE, GREEN, Picture, RED, WHITE, is_dark, read};
+use crate::sway::{FIRST, Finished, Started, Sway, wait_for};
+use crate::zbspwm::placements;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+/// Starts to select, with the pointer in a corner.
+fn select(sway: &mut Sway, options: &str) -> Started {
+    let command = sway.start_znip(&format!("record {options}"));
+    wait_for("dark screen", || is_dark(sway.look().at(20, 20)));
+    command
+}
+
+/// Records 200 by 100 pixels in the middle, half of them red and half green.
+fn record(sway: &mut Sway, options: &str) -> Started {
+    let count = videos(sway).len();
+    let command = select(sway, options);
+    sway.mouse(&[
+        "move 220 50",
+        "press",
+        "move 300 80",
+        "move 419 149",
+        "release",
+    ]);
+    wait_for_start(sway, count);
+    sway.mouse(&["move 10 10"]);
+    command
+}
+
+/// The frame is there first, so until the file is too, nothing is in the recording.
+fn wait_for_start(sway: &Sway, before: usize) {
+    wait_for("recording", || videos(sway).len() > before);
+    // Three frames, after which the pointer or a window can change.
+    std::thread::sleep(Duration::from_millis(100));
+}
+
+/// The files of recordings that wait.
+fn videos(sway: &Sway) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(sway.recordings()).into_iter().flatten();
+    let paths = files.map(|file| file.unwrap().path());
+    let mut videos: Vec<_> = paths
+        .filter(|path| path.extension().is_some_and(|ending| ending == "mp4"))
+        .collect();
+    videos.sort();
+    videos
+}
+
+fn stop(sway: &Sway, command: Started) -> Finished {
+    sway.znip("record").succeeds();
+    command.done()
+}
+
+/// The frames of a video, which has to be one that everything can play.
+fn frames(video: &Path) -> Vec<Picture> {
+    let run = |program: &str, options: &[&str]| {
+        let mut command = Command::new(program);
+        let command = command.args(["-v", "error"]).args(options).arg(video);
+        command.args(if program == "ffmpeg" {
+            &["-f", "rawvideo", "-pix_fmt", "rgb24", "-"][..]
+        } else {
+            &[]
+        });
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let about = "stream=codec_name,width,height,pix_fmt,color_space,r_frame_rate";
+    let options = ["-show_entries", about, "-of", "default=nk=1:nw=1"];
+    let about = String::from_utf8(run("ffprobe", &options)).unwrap();
+    let about: Vec<_> = about.lines().collect();
+    let ["h264", width, height, "yuv420p", "bt709", "30/1"] = about[..] else {
+        panic!("{about:?}");
+    };
+    let (width, height) = (width.parse().unwrap(), height.parse().unwrap());
+    let all = run("ffmpeg", &["-i"]);
+    let frames = all.chunks_exact(width * height * 3);
+    frames
+        .map(|rgb| Picture {
+            width,
+            height,
+            rgb: rgb.to_vec(),
+        })
+        .collect()
+}
+
+/// Whether `ffmpeg` has written the end of the file.
+fn is_complete(video: &Path) -> bool {
+    let file = std::fs::read(video).unwrap();
+    file.windows(4).any(|part| part == b"moov") && !file.ends_with(&[0; 8])
+}
+
+/// Compression changes the colours a little.
+fn is_near(found: [u8; 3], expected: [u8; 3]) -> bool {
+    found.iter().zip(expected).all(|(a, b)| a.abs_diff(b) < 12)
+}
+
+fn has(picture: &Picture, places: &[(usize, usize, [u8; 3])]) {
+    for &(x, y, expected) in places {
+        let found = picture.at(x, y);
+        assert!(is_near(found, expected), "{found:?} at {x}, {y}");
+    }
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_part_of_the_screen_becomes_a_video() {
+    let mut sway = Sway::with_window("move 10 10");
+    let command = record(&mut sway, "--save");
+    let look = sway.look();
+    // A frame around it, and the control below. The rest is as always.
+    for (x, y) in [(300, 48), (300, 152), (218, 100), (422, 100)] {
+        let [red, green, _] = look.at(x, y);
+        assert!(
+            red == 255 && (60..70).contains(&green),
+            "{:?}",
+            look.at(x, y)
+        );
+    }
+    assert_eq!(look.at(320, 162), [34; 3]);
+    assert_eq!((look.at(20, 20), look.at(230, 60)), (RED, RED));
+    std::thread::sleep(Duration::from_millis(1500));
+    let output = stop(&sway, command).succeeds();
+    assert!(output.contains("/Videos/Recordings/region_20") && output.ends_with(".mp4\n"));
+    let path = Path::new(output.trim_end());
+    let frames = frames(path);
+    // Nothing has changed on the screen, but the time has gone on.
+    assert!((45..75).contains(&frames.len()), "{}", frames.len());
+    // The pointer was in the corner at first.
+    assert!(!is_near(frames[0].at(199, 99), GREEN));
+    for frame in &frames[frames.len() / 3..] {
+        assert_eq!((frame.width, frame.height), (200, 100));
+        // Neither the frame nor the shade of the selection is in it.
+        has(
+            frame,
+            &[
+                (0, 0, RED),
+                (99, 99, RED),
+                (102, 0, GREEN),
+                (199, 99, GREEN),
+            ],
+        );
+    }
+    wait_for("the screen as before", || {
+        sway.look().at(300, 48) == RED && sway.look().at(320, 162) == GREEN
+    });
+    assert!(videos(&sway).is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_click_records_where_the_window_is() {
+    let mut sway = Sway::with_two_windows();
+    let zbspwm = sway.stand_in(placements(&sway));
+    let command = sway.start_znip("record --save");
+    zbspwm.join().unwrap();
+    wait_for("selection", || {
+        sway.mouse(&["move 211 110", "move 210 110"]);
+        let look = sway.look();
+        // The line around the window below the pointer.
+        look.at(201, 101)[2] == 255 && is_dark(look.at(20, 20))
+    });
+    sway.mouse(&["press", "release", "move 10 10"]);
+    wait_for_start(&sway, 0);
+    // It goes on with the place where the window was.
+    sway.tell("move position 0 0");
+    std::thread::sleep(Duration::from_millis(300));
+    let output = stop(&sway, command).succeeds();
+    assert!(output.contains("/above_20"), "{output}");
+    let frames = frames(Path::new(output.trim_end()));
+    let (first, last) = (&frames[0], &frames[frames.len() - 1]);
+    assert_eq!((first.width, first.height), (200, 100));
+    has(first, &[(10, 60, BLUE), (110, 10, GREEN), (150, 90, WHITE)]);
+    // Of the window below, which is larger.
+    has(last, &[(10, 60, RED), (110, 10, RED), (150, 90, WHITE)]);
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_recording_waits_as_a_card() {
+    let mut sway = Sway::with_window("move 10 10");
+    let command = record(&mut sway, "");
+    // The control ends it. Its card is away from the area.
+    sway.mouse(&["move 320 172", "press", "release", "move 600 10"]);
+    command.done().succeeds();
+    let [video] = &videos(&sway)[..] else {
+        panic!("{:?}", videos(&sway));
+    };
+    wait_for("card", || sway.look().at(30, 330) != BLUE);
+    // It has a picture of the first frame, with the mark of a recording in the middle.
+    let look = sway.look();
+    assert_eq!((look.at(40, 240), look.at(230, 240)), (RED, GREEN));
+    assert_eq!(look.at(134, 284), WHITE);
+
+    // Another program gets the file, also when the card is gone.
+    sway.mouse(&["move 108 284", "press", "release"]);
+    wait_for("end of the card", || sway.look().at(40, 240) == BLUE);
+    let copied = sway.clipboard(&["wl-paste", "--type", "text/uri-list"]);
+    let copied = String::from_utf8(copied).unwrap();
+    let path = copied.strip_prefix("file://").unwrap().trim_end();
+    assert!(
+        path.contains("/region_20") && path.ends_with(".mp4"),
+        "{path}"
+    );
+    assert!(!video.exists() && !frames(Path::new(path)).is_empty());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_recording_can_be_dragged_into_a_program() {
+    let mut sway = Sway::start();
+    sway.open_target("files", "text/uri-list");
+    let background = sway.look().at(60, 240);
+    let command = record(&mut sway, "");
+    stop(&sway, command).succeeds();
+    wait_for("card", || sway.look().at(134, 284) == WHITE);
+    let before = sway.count("dragged");
+    sway.mouse(&["move 60 240", "press"]);
+    for step in 1..=5 {
+        sway.mouse(&[&format!("move {} {}", 60 + step * 60, 240 - step * 20)]);
+    }
+    wait_for("drag", || sway.count("dragged") > before);
+    sway.mouse(&["move 420 120", "release"]);
+    let mut address = None;
+    wait_for("drop", || {
+        address = address.take().or(sway.dropped());
+        address.is_some()
+    });
+    let address = String::from_utf8(address.unwrap()).unwrap();
+    let path = address.strip_prefix("file://").unwrap().trim_end();
+    assert!(path.ends_with(".mp4"), "{path}");
+    // The card is gone, but the program can still open the file, until all is closed.
+    wait_for("no card", || sway.look().at(60, 240) == background);
+    wait_for("no file", || videos(&sway).is_empty());
+    assert!(!frames(Path::new(path)).is_empty());
+    sway.znip("clear").succeeds();
+    assert!(!Path::new(path).exists());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn the_end_of_the_command_or_of_znip_keeps_the_recording() {
+    let mut sway = Sway::with_window("move 10 10");
+    record(&mut sway, "").kill();
+    wait_for("card", || sway.look().at(40, 240) == RED);
+    let command = record(&mut sway, "");
+    sway.znip("quit").succeeds();
+    command.done().succeeds();
+    // After a crash, `ffmpeg` still finishes its file.
+    let command = record(&mut sway, "");
+    // Or the command would take it for one that was just about to end, and ask the next.
+    std::thread::sleep(Duration::from_millis(600));
+    sway.kill_daemon();
+    command.done().fails(1, "ended before it was done");
+    assert_eq!(videos(&sway).len(), 3);
+    wait_for("end of ffmpeg", || {
+        videos(&sway).iter().all(|video| is_complete(video))
+    });
+    sway.start_daemon();
+    // Three cards need more room than there is, so only two of them show.
+    wait_for("cards", || sway.look().at(40, 240) == RED);
+    for video in videos(&sway) {
+        assert!(!frames(&video).is_empty());
+    }
+    sway.znip("clear").succeeds();
+    assert!(sway.recorded_nothing());
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn it_says_why_it_cannot_record() {
+    let mut sway = Sway::with_window("move 10 10");
+    // One that ends at once, as an `ffmpeg` without this encoder does.
+    sway.replace_program("ffmpeg", "echo 'Unknown encoder libx264' >&2; exit 1");
+    let command = select(&mut sway, "");
+    sway.mouse(&[
+        "move 220 50",
+        "press",
+        "move 300 80",
+        "move 419 149",
+        "release",
+    ]);
+    command.done().fails(1, "Unknown encoder libx264");
+    wait_for("the screen as before", || sway.look().at(300, 48) == RED);
+    assert!(sway.recorded_nothing());
+    // Nothing is left that would be in the way of the next one.
+    let command = select(&mut sway, "");
+    sway.mouse(&["escape"]);
+    command.done().fails(3, "");
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_scaled_or_turned_monitor_gives_the_right_pixels() {
+    let mut sway = Sway::with_window("move 10 10");
+    // The size of the screen in the pixels of the mouse is always 641 by 360.
+    for (scale, transform, width, height) in [
+        ("1.25", "normal", 512, 288),
+        ("1", "90", 360, 641),
+        ("1.5", "flipped-270", 240, 427),
+    ] {
+        sway.tell(&format!(
+            "output {FIRST} scale {scale} transform {transform}"
+        ));
+        sway.wait_for_size(width, height);
+        let whole = read(&sway.znip("screen --save").succeeds());
+        let command = select(&mut sway, "--save");
+        sway.mouse(&["move 160 90", "press", "move 300 170", "move 480 270"]);
+        sway.mouse(&["release"]);
+        wait_for_start(&sway, 0);
+        sway.mouse(&["move 10 10"]);
+        std::thread::sleep(Duration::from_millis(200));
+        let output = stop(&sway, command).succeeds();
+        let frames = frames(Path::new(output.trim_end()));
+        let part = &frames[frames.len() - 1];
+        let near = |at: usize, expected: usize| at.abs_diff(expected) <= 4;
+        assert!(near(part.width, whole.width / 2), "{scale} {}", part.width);
+        assert!(
+            near(part.height, whole.height / 2),
+            "{scale} {}",
+            part.height
+        );
+        // In each quarter, away from where they meet.
+        for (x, y) in [(20, 20), (120, 20), (20, 100), (120, 100)] {
+            let (x, y) = (x * part.width / 160, y * part.height / 160);
+            let expected = whole.at(whole.width / 4 + x, whole.height / 4 + y);
+            has(part, &[(x, y, expected)]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn cards_are_not_in_a_recording() {
+    let mut sway = Sway::with_window("move 10 10");
+    sway.znip("screen").succeeds();
+    // In the red part of the card, over blue.
+    wait_for("card", || sway.look().at(76, 230) == RED);
+    // Away from the card, that stays.
+    record(&mut sway, "--save").kill();
+    wait_for("end", || sway.recorded_nothing());
+    let command = select(&mut sway, "--save");
+    sway.mouse(&[
+        "move 50 200",
+        "press",
+        "move 100 240",
+        "move 199 299",
+        "release",
+    ]);
+    wait_for_start(&sway, 0);
+    sway.mouse(&["move 10 10"]);
+    assert_eq!(sway.look().at(76, 230), BLUE);
+    let output = stop(&sway, command).succeeds();
+    for frame in frames(Path::new(output.trim_end())) {
+        has(&frame, &[(26, 30, BLUE)]);
+    }
+    wait_for("card", || sway.look().at(76, 230) == RED);
+}

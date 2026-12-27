@@ -1,6 +1,6 @@
 # Scope
 
-znip is a Wayland screenshot tool inspired by CleanShot on macOS. Every capture waits as a floating card in the corner of the screen until you copy, save, edit, drag, or close it.
+znip is a Wayland screenshot and screen recording tool inspired by CleanShot on macOS. Every capture waits as a floating card in the corner of the screen until you copy, save, edit, drag, or close it.
 
 ## Principles
 
@@ -16,6 +16,7 @@ znip screen [--output NAME]    capture the focused monitor, or the named output
 znip window [--pick]           capture the focused window, or click a window to capture
 znip region                    select and capture a region on a frozen screen
 znip select                    click a window or drag a region on a frozen screen
+znip record                    click a window or drag a region to record; run again to stop
 znip clear                     close every waiting card, discarding unsaved captures
 znip quit                      stop the background daemon (for example after updating)
 znip daemon                    run the background daemon directly (started automatically by captures)
@@ -23,7 +24,9 @@ znip --help | -h               print usage
 znip --version                 print version
 ```
 
-`screen`, `window`, `region`, and `select` also accept `--copy` and `--save` to act immediately. When a capture is saved by a command (`--save` or `after_capture.save = true`), its path is printed to stdout.
+`screen`, `window`, `region`, `select`, and `record` also accept `--copy` and `--save` to act immediately. When a capture is saved by a command (`--save` or `after_capture.save = true`), its path is printed to stdout.
+
+The `znip record` that started a recording ends with it. Ending that command (such as with `Ctrl+C`) or `znip quit` also stops the recording and keeps it. The `znip record` that stops one succeeds right away, and ignores `--copy` and `--save`.
 
 ### Exit codes
 
@@ -50,17 +53,24 @@ position = "bottom-left"  # or bottom-right, top-left, top-right
 max_visible = 5           # older ones wait out of sight
 timeout = 0               # seconds until a card closes, 0 for never
 close_after_use = true    # after Copy, Save, or dropping it on a program
+
+[recording]
+directory = "~/Videos/Recordings"
+fps = 30                  # up to 60
 ```
 
 Validation rules:
 
 - `save.directory` must start with `/`, `~/`, or be `~`.
 - `save.filename` must be 1–200 bytes, cannot contain `/`, and must be a valid `strftime` format string.
+- `recording.directory` follows the rules of `save.directory`, and recordings are named by `save.filename`.
+- `recording.fps` must be between `1` and `60`.
 - `cards.max_visible` must be between `1` and `20`.
 
 ## What znip does
 
 - **Capture:** full monitors, focused windows (even when occluded by another window), click-to-pick windows, regions on a frozen screen, and combined click-or-drag selection (`select`) with window edge snapping.
+- **Recording:** a window or a region to an MP4 file with the mouse pointer, which waits as a card like a screenshot does.
 - **Multi-monitor and scaling:** supports multiple outputs, mixed and fractional scale factors, and rotated displays.
 - **Cards:** stacked in any screen corner with hover buttons for Copy, Save, Edit, and Close.
 - **Clipboard:** serves `image/png` via `ext-data-control-v1` so pasting continues to work after a card closes.
@@ -75,7 +85,8 @@ Window capture and window picking currently require [zbspwm](https://github.com/
 | Not planned | Alternative |
 |---|---|
 | Re-editable layers after Done, freehand drawing, blur tools | Open the saved PNG in GIMP or another editor |
-| Video recording, scrolling capture, OCR, image uploading | Dedicated tools |
+| Streaming, video editing | OBS, or a video editor |
+| Scrolling capture, OCR, image uploading | Dedicated tools |
 | Global hotkey handling | `sxhkdrc` or your compositor's keybindings |
 | Settings GUI or system tray icon | `config.toml` |
 | Built-in screenshot library/history | Your screenshots folder |
@@ -98,3 +109,10 @@ Window capture and window picking currently require [zbspwm](https://github.com/
 - Without a supported window manager (`zbspwm`), `znip window` fails and `znip screen` requires `--output` whenever more than one monitor is connected.
 - Sandboxed applications (such as Flatpak) may not be able to open a dragged file URI from `$XDG_RUNTIME_DIR`. Applications that accept `image/png` drops still receive the image directly.
 - Chrome running under XWayland ignores dragged cards. Native Wayland Chrome and Firefox (under Wayland or XWayland) work.
+- Recordings have no sound and no camera picture, and cannot be paused.
+- A recording is a fixed part of one monitor. It does not follow a window that moves, and shows what covers it. If the monitor changes its size or is unplugged, the recording ends and is kept.
+- While recording, cards are hidden on that monitor if they could be in the recording.
+- A region that fills the monitor has no control on the screen; run `znip record` again to stop.
+- A video has an even number of pixels in both directions, so up to one row and one column at the edge are left out.
+- A recording stops when less than 1 GB is free on the disk.
+- If znip crashes while recording, the recording is usually still complete. If the computer does, it is lost.

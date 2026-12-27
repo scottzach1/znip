@@ -12,6 +12,7 @@ pub struct Config {
     pub save: Save,
     pub after_capture: AfterCapture,
     pub cards: Cards,
+    pub recording: Recording,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -37,6 +38,15 @@ pub struct Cards {
     /// In seconds, where 0 is never.
     pub timeout: u32,
     pub close_after_use: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Recording {
+    /// As in [`Save`].
+    pub directory: String,
+    /// Frames in a second.
+    pub fps: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -68,6 +78,15 @@ impl Default for Cards {
     }
 }
 
+impl Default for Recording {
+    fn default() -> Self {
+        Self {
+            directory: "~/Videos/Recordings".into(),
+            fps: 30,
+        }
+    }
+}
+
 impl Config {
     /// Reads the text of the file. The error is for the user.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
@@ -77,14 +96,21 @@ impl Config {
         }
         let text = str::from_utf8(bytes).map_err(|error| error.to_string())?;
         let config: Self = toml::from_str(text).map_err(|error| error.to_string())?;
-        let directory = &config.save.directory;
-        if !directory.starts_with('/') && !directory.starts_with("~/") && directory != "~" {
-            return Err(format!(
-                "save.directory has to start with / or ~/, not '{directory}'"
-            ));
+        for (name, directory) in [
+            ("save.directory", &config.save.directory),
+            ("recording.directory", &config.recording.directory),
+        ] {
+            if !directory.starts_with('/') && !directory.starts_with("~/") && directory != "~" {
+                return Err(format!(
+                    "{name} has to start with / or ~/, not '{directory}'"
+                ));
+            }
+            if directory.contains('\0') {
+                return Err(format!("{name} cannot contain a NUL"));
+            }
         }
-        if directory.contains('\0') {
-            return Err("save.directory cannot contain a NUL".into());
+        if !(1..=60).contains(&config.recording.fps) {
+            return Err("recording.fps has to be from 1 to 60".into());
         }
         name::check(&config.save.filename).map_err(|error| format!("save.filename {error}"))?;
         if !(1..=20).contains(&config.cards.max_visible) {
@@ -93,19 +119,28 @@ impl Config {
         Ok(config)
     }
 
-    /// The folder for saved files, with the home folder in place of `~`.
+    /// The folder for saved captures, with the home folder in place of `~`.
     pub fn directory(&self, home: Option<&str>) -> Result<String, String> {
-        let directory = &self.save.directory;
-        if !directory.starts_with('~') {
-            return Ok(directory.clone());
-        }
-        let home = home.filter(|home| home.starts_with('/'));
-        let home = home.ok_or("save.directory starts with ~, but HOME is not set")?;
-        Ok(match directory.strip_prefix("~/") {
-            Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
-            None => home.into(),
-        })
+        at_home("save", &self.save.directory, home)
     }
+
+    /// The same for recordings.
+    pub fn recordings(&self, home: Option<&str>) -> Result<String, String> {
+        at_home("recording", &self.recording.directory, home)
+    }
+}
+
+fn at_home(section: &str, directory: &str, home: Option<&str>) -> Result<String, String> {
+    if !directory.starts_with('~') {
+        return Ok(directory.into());
+    }
+    let home = home.filter(|home| home.starts_with('/'));
+    let home =
+        home.ok_or_else(|| format!("{section}.directory starts with ~, but HOME is not set"))?;
+    Ok(match directory.strip_prefix("~/") {
+        Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
+        None => home.into(),
+    })
 }
 
 #[cfg(test)]
@@ -143,6 +178,9 @@ mod tests {
             ("[save]\ndirectory = \"/a\\u0000\"", "save.directory"),
             ("[save]\nfilename = 'a/b'", "save.filename"),
             ("[save]\nfilename = '%!'", "save.filename"),
+            ("[recording]\ndirectory = 'x'", "recording.directory"),
+            ("[recording]\nfps = 0", "recording.fps"),
+            ("[recording]\nfps = 61", "recording.fps"),
             ("[cards]\nposition = 'left'", "bottom-left"),
             ("[cards]\nmax_visible = 0", "max_visible"),
             ("[cards]\ntimeout = -1", "timeout"),
@@ -168,6 +206,10 @@ mod tests {
         assert_eq!(
             config.directory(Some("/")).unwrap(),
             "/Pictures/Screenshots"
+        );
+        assert_eq!(
+            config.recordings(Some("/home/z")).unwrap(),
+            "/home/z/Videos/Recordings"
         );
         config.save.directory = "~".into();
         assert_eq!(config.directory(Some("/home/z")).unwrap(), "/home/z");

@@ -57,6 +57,17 @@ impl Session {
         self.dir.join(format!("znip-{}", self.display))
     }
 
+    /// The folder for recordings that wait. On the disk, as they can be larger than the
+    /// memory that the other one is in, and so they also survive a reboot.
+    pub fn recordings(&self) -> Result<PathBuf, String> {
+        let variable = |name| std::env::var_os(name).map(PathBuf::from);
+        let absolute = |path: &PathBuf| path.is_absolute();
+        let home = || Some(variable("HOME").filter(absolute)?.join(".local/state"));
+        let state = variable("XDG_STATE_HOME").filter(absolute).or_else(home);
+        let state = state.ok_or("HOME is not set to an absolute path")?;
+        Ok(state.join(format!("znip/recordings-{}", self.display)))
+    }
+
     /// Where a zbspwm that manages this compositor listens.
     pub fn zbspwm(&self) -> PathBuf {
         self.dir.join(format!("zbspwm-{}.sock", self.display))

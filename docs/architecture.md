@@ -62,6 +62,24 @@ Every frame submits `damage_buffer` for the full dimensions before calling `capt
 
 Users can click **Copy** or **Save** on a card before its PNG finishes writing; the action queues and runs as soon as the write completes, even if `close_after_use` has already hidden the card. Only **Close** or `znip clear` cancels and discards an in-flight capture (returning success to the waiting command). Once written, only the small card thumbnail remains in memory alongside the compressed PNG on tmpfs.
 
+## Recording
+
+`znip record` uses the same capture protocol with a session that stays open, and asks for the pointer to be painted into the frames. The compositor sends a frame only when something has changed, but a video needs them at a constant rate. So a worker has the clock: it crops the newest frame and writes it to `ffmpeg` as often as the time needs, and writes the same one again when nothing has changed.
+
+At most three frames are with the worker. If `ffmpeg` cannot keep up, znip asks for fewer, so memory stays bounded and the video keeps the right length.
+
+`ffmpeg` makes H.264 with `libx264` on the processor. A video encoder on the graphics card would be another thing that may be missing or limited in size, and was slower in measurements (a 1080p test ran at 367 frames per second with `libx264 -preset veryfast` and at 301 with NVENC on an RTX 3080).
+
+What is around a recording cannot be in it, as it is a part of a monitor and not of a window:
+
+- The red frame and the control are outside of the area. The control goes below, above or next to it, and is left out if there is no room.
+- Cards on that monitor are hidden if the area overlaps the strip where they are.
+- The selection is taken off the screen before the first frame is requested.
+
+A window is recorded as the part of the monitor that it covered at the start. Capturing the window itself would follow it, but without its menus and, under wlroots 0.20, at scale 1.
+
+Recordings can be larger than the memory behind `$XDG_RUNTIME_DIR`, so they wait on disk in `$XDG_STATE_HOME/znip/recordings-$WAYLAND_DISPLAY/` (`~/.local/state` by default) as `{id}.mp4`, with a small `{id}.png` for the card and the same `{id}.json`. These two are written with the first frame. `ffmpeg` ends when its input does, also if znip crashes, so the next daemon finds a complete file; one without an index is logged and left until `znip clear`. Copying and dragging a recording offer a hard link in `dragged/`, as copying a large file would take too long at that moment.
+
 ## Overlays
 
 **Cards.** Each monitor with visible cards gets one `wlr-layer-shell` surface on the `overlay` layer, anchored full height along the configured edge so adding or removing cards never resizes the surface. Its Wayland input region covers only the card rectangles so clicks outside pass straight through, and keyboard interactivity is disabled. When more cards exist than `max_visible`, stacked edges peek out behind the oldest visible card.
@@ -71,6 +89,7 @@ Users can click **Copy** or **Save** on a card before its PNG finishes writing; 
 - For `region` and `select`, each surface displays the captured shared-memory buffer directly with its original `wl_output` transform (avoiding a full-screen pixel copy) and maps it to logical surface size via `wp_viewporter`, so selection matches pixels accurately even at fractional scales like 1.25.
 - Dimming outside the selection and the selection outline are rendered as eight `wl_subsurface` patches backed by `wp_single_pixel_buffer_v1` stretched via `wp_viewporter`. Moving the mouse updates only subsurface coordinates and sizes, avoiding full-screen redraws even on ultrawide displays.
 - For `window --pick`, surfaces are transparent over the live desktop and highlight the uncovered portions of the window under the cursor.
+- For `record`, surfaces are transparent over the live desktop, and otherwise behave as for `select`.
 - For `select`, znip queries `zbspwm` for window placements before freezing the screen (with a 0.3 s timeout; if it times out or fails, region dragging still works). Hovering highlights the window under the pointer; clicking (a movement box smaller than 10 logical pixels) captures that window live. Dragging selects a region unless all four edges land within 20 logical pixels (or 1/8 of a small window's side) of a non-occluded window, in which case the border turns blue and releasing captures that window live.
 - Escape (checked by raw evdev keycode `1` to avoid linking `libxkbcommon`) or right-click cancels. Mouse buttons act on release so the underlying window never receives stray release events.
 - Card surfaces are hidden during selection because `wlr-layer-shell` does not guarantee stacking order between surfaces on the same layer.
@@ -111,7 +130,7 @@ Saving copies the PNG from tmpfs to the configured destination directory (usuall
 
 ## Clipboard
 
-znip uses `ext-data-control-v1` directly (as `smithay-client-toolkit` does not wrap it) to set clipboard ownership without window focus. It offers `image/png` backed by an open `Arc<File>` handle, so pasting keeps working even after the card closes and its waiting file is unlinked, until something else is copied or the daemon exits.
+znip uses `ext-data-control-v1` directly (as `smithay-client-toolkit` does not wrap it) to set clipboard ownership without window focus. For a recording it offers the address of the file (`text/uri-list` and `x-special/gnome-copied-files`), as programs do not take a video itself. For a screenshot it offers `image/png` backed by an open `Arc<File>` handle, so pasting keeps working even after the card closes and its waiting file is unlinked, until something else is copied or the daemon exits.
 
 Each paste transfer runs on a dedicated thread using non-blocking writes and `poll`, giving up if a reader stalls for 5 seconds or takes longer than 60 seconds total. Concurrency is capped at 16 simultaneous pastes and 100 new pastes per second. Each copy creates a fresh data source, as required by the protocol.
 
@@ -122,7 +141,7 @@ Dragging uses standard `wl_data_device` (version 3, required for `dnd_finished` 
 | Offered MIME type | Payload |
 |---|---|
 | `text/uri-list` | `file://` URI to a named PNG copy (preferred by most apps) |
-| `image/png` | Raw PNG bytes, served via the same rate-limited transfer worker as clipboard pastes |
+| `image/png`, or `video/mp4` for a recording | The bytes of the file, served via the same rate-limited transfer worker as clipboard pastes |
 
 The dragged file is copied into `$XDG_RUNTIME_DIR/znip-$WAYLAND_DISPLAY/dragged/{id}/{filename}.png` so target apps can read or modify it even after the card closes. Up to the 10 most recent dragged files are retained, bounded by 100 MB total (in addition to the 500 MB waiting cap; the newest drag is always kept). Copying happens synchronously in memory before `start_drag` because the drop can occur immediately. If no target accepts the drop, the temporary copy is deleted immediately. When the target sends `dnd_finished`, the card closes if `close_after_use` is enabled.
 
@@ -164,7 +183,7 @@ There is no async runtime; thumbnail downscaling is a small box-averaging routin
 | Layer | Scope | Where it runs |
 |---|---|---|
 | Unit tests | `znip-core`, `znip-png`, `znip-edit`, and `znip` logic: config, filename sanitization, card state machine, cropping, row strides (including 3-byte formats not offered by headless Sway), malformed inputs | `cargo test` / CI `tests` workflow |
-| Headless Sway session tests | End-to-end daemon, capture, cards, clipboard, drag, and editor tests in isolated headless Sway 1.12 instances with known-colour test windows and a stub `zbspwm` | `dev/check.sh` (when `sway`, `grim`, and `wl-clipboard` are installed) and CI `tests` workflow |
+| Headless Sway session tests | End-to-end daemon, capture, cards, clipboard, drag, and editor tests in isolated headless Sway 1.12 instances with known-colour test windows and a stub `zbspwm` | `dev/check.sh` (when `sway`, `grim`, `wl-clipboard`, and `ffmpeg` are installed) and CI `tests` workflow |
 | Real-session checks | river + real `zbspwm`, NVIDIA GPU, physical display refresh/sleep, XWayland apps | Local manual testing |
 
 ## Benchmarks and hardware notes
@@ -173,6 +192,7 @@ Measured on river 0.5.2 (wlroots 0.20.3) with an NVIDIA RTX 3080 and a 5120×144
 
 - Full 5120×1440 monitor capture (including hiding card surfaces): ~24 ms.
 - For comparison, `grim` with its fastest PNG compression (`-l 1`) adds ~125 ms. znip compresses off the event loop.
+- Recording 5112×1360 at 30 frames per second in headless Sway on that GPU: 19% of a processor core for znip and 216% for `ffmpeg` (24 threads), no frame lost. 1918×1000 at 60: 11% and 121%.
 - Unpadded `width * 3` row stride captures arbitrary window widths (tested on 1055, 1271, and 3830 px widths) where 4-byte padded strides fail under wlroots.
 
 ## Technical risks

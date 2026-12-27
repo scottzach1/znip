@@ -70,6 +70,18 @@ impl Transform {
         })
     }
 
+    /// The size of a frame the right way up.
+    pub fn upright(self, Size { width, height }: Size) -> Size {
+        if self.turns % 2 == 1 {
+            Size {
+                width: height,
+                height: width,
+            }
+        } else {
+            Size { width, height }
+        }
+    }
+
     /// Whether rows and columns are swapped, and whether to count the columns and the
     /// rows of the frame from their end.
     fn steps(self) -> (bool, bool, bool) {
@@ -94,49 +106,62 @@ impl Picture {
         format: Format,
         transform: Transform,
     ) -> Result<Self, String> {
+        let whole = transform.upright(size).rect();
+        Self::read_part(frame, size, format, transform, whole)
+    }
+
+    /// Reads a part of such a frame, or as much of it as there is. The part is where it is
+    /// the right way up.
+    pub fn read_part(
+        frame: &[u8],
+        size: Size,
+        format: Format,
+        transform: Transform,
+        part: Rect,
+    ) -> Result<Self, String> {
         let (len, row) = format
             .len(size)
             .zip(format.row(size))
             .ok_or("the picture is empty or too large")?;
         let frame = frame.get(..len).ok_or("the picture is not complete")?;
         let pixel = usize::from(format.bytes);
-        let colour = |place: usize| {
-            let mut bytes = [0; 4];
-            bytes[..pixel].copy_from_slice(&frame[place..place + pixel]);
-            let number = u32::from_le_bytes(bytes);
+        let colour = |bytes: &[u8]| {
+            let mut number = [0; 4];
+            number[..pixel].copy_from_slice(bytes);
+            let number = u32::from_le_bytes(number);
             format.shifts.map(|shift| (number >> shift) as u8)
         };
-        let mut rgb = Vec::with_capacity(len / pixel * 3);
+        let part = part.intersection(transform.upright(size).rect());
+        let number = |number: i32| usize::try_from(number).unwrap_or(0);
+        let (left, top) = (number(part.x), number(part.y));
+        let (width, height) = (number(part.width), number(part.height));
+        let mut rgb = Vec::with_capacity(width * height * 3);
         if transform == Transform::default() {
-            if format.bytes == 3 && format.shifts == [0, 8, 16] {
-                rgb.extend_from_slice(frame);
-            } else {
-                rgb.extend((0..len).step_by(pixel).flat_map(colour));
-            }
-            return Ok(Self { size, rgb });
-        }
-        let (is_swapped, from_right, from_bottom) = transform.steps();
-        let (columns, rows) = (row / pixel, len / row);
-        let (width, height) = if is_swapped {
-            (rows, columns)
-        } else {
-            (columns, rows)
-        };
-        for y in 0..height {
-            for x in 0..width {
-                let (x, y) = if is_swapped { (y, x) } else { (x, y) };
-                let x = if from_right { columns - 1 - x } else { x };
-                let y = if from_bottom { rows - 1 - y } else { y };
-                rgb.extend(colour(y * row + x * pixel));
-            }
-        }
-        let size = if is_swapped {
-            Size {
-                width: size.height,
-                height: size.width,
+            let rows = frame.chunks_exact(row).skip(top).take(height);
+            for row in rows {
+                let row = &row[left * pixel..(left + width) * pixel];
+                if format.bytes == 3 && format.shifts == [0, 8, 16] {
+                    rgb.extend_from_slice(row);
+                } else {
+                    rgb.extend(row.chunks_exact(pixel).flat_map(colour));
+                }
             }
         } else {
-            size
+            let (is_swapped, from_right, from_bottom) = transform.steps();
+            let (columns, rows) = (row / pixel, len / row);
+            for y in top..top + height {
+                for x in left..left + width {
+                    let (x, y) = if is_swapped { (y, x) } else { (x, y) };
+                    let x = if from_right { columns - 1 - x } else { x };
+                    let y = if from_bottom { rows - 1 - y } else { y };
+                    let place = y * row + x * pixel;
+                    rgb.extend(colour(&frame[place..place + pixel]));
+                }
+            }
+        }
+        let size = Size {
+            width: part.width.unsigned_abs(),
+            height: part.height.unsigned_abs(),
         };
         Ok(Self { size, rgb })
     }

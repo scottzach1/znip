@@ -8,6 +8,7 @@ use tiny_skia::{
 use znip_core::cards::{Action, Busy, CardId, Place, Scene, thumbnail};
 use znip_core::geometry::{self, Size};
 use znip_core::picture::Picture;
+use znip_core::recording::{self, clock};
 
 const RADIUS: f32 = 10.0;
 
@@ -60,6 +61,27 @@ pub fn cards(
                 None,
             );
         }
+        if let Some(seconds) = place.video {
+            let (right, bottom) = (
+                (place.rect.x + place.rect.width) as f32,
+                (place.rect.y + place.rect.height) as f32,
+            );
+            if hovered.is_none() && place.busy.is_none() {
+                play(&mut target, place.rect, zoom)?;
+            }
+            if let Some(seconds) = seconds {
+                let text = clock(seconds);
+                let back = Rect::from_ltrb(
+                    right - 18.0 - width(&text),
+                    bottom - 26.0,
+                    right - 6.0,
+                    bottom - 6.0,
+                )?;
+                let back = rounded(back, 6.0)?;
+                target.fill_path(&back, &paint(0, 180), FillRule::Winding, zoom, None);
+                time(&mut target, &text, right - 12.0, bottom - 16.0, zoom)?;
+            }
+        }
         if let Some((_, button)) = hovered {
             buttons(&mut target, place, button, zoom)?;
         }
@@ -70,6 +92,110 @@ pub fn cards(
         target.stroke_path(&outline, &paint(255, 60), &edge, zoom, None);
     }
     Some(target)
+}
+
+/// Marks a recording in the middle of its card.
+fn play(target: &mut Pixmap, card: geometry::Rect, zoom: Transform) -> Option<()> {
+    let x = card.x as f32 + card.width as f32 / 2.0;
+    let y = card.y as f32 + card.height as f32 / 2.0;
+    let circle = PathBuilder::from_circle(x, y, 20.0)?;
+    target.fill_path(&circle, &paint(0, 150), FillRule::Winding, zoom, None);
+    let mut path = PathBuilder::new();
+    path.move_to(x - 5.0, y - 8.0);
+    path.line_to(x + 9.0, y);
+    path.line_to(x - 5.0, y + 8.0);
+    path.close();
+    target.fill_path(
+        &path.finish()?,
+        &paint(255, 255),
+        FillRule::Winding,
+        zoom,
+        None,
+    );
+    Some(())
+}
+
+/// The control of a recording: a red dot, the time, and a square to stop it.
+pub fn control(seconds: u32, is_hovered: bool, scale: u32) -> Option<Pixmap> {
+    let Size { width, height } = recording::CONTROL;
+    let side = |length: u32| length.checked_mul(scale);
+    let mut target = Pixmap::new(side(width)?, side(height)?)?;
+    let zoom = Transform::from_scale(scale as f32, scale as f32);
+    let (width, height) = (width as f32, height as f32);
+    let middle = height / 2.0;
+    let back = rounded(
+        Rect::from_xywh(0.5, 0.5, width - 1.0, height - 1.0)?,
+        middle - 1.0,
+    )?;
+    let grey = if is_hovered { 70 } else { 34 };
+    target.fill_path(&back, &paint(grey, 255), FillRule::Winding, zoom, None);
+    target.stroke_path(&back, &paint(255, 60), &Stroke::default(), zoom, None);
+    let mut red = paint(0, 255);
+    red.set_color(Color::from_rgba8(255, 64, 64, 255));
+    let dot = PathBuilder::from_circle(16.0, middle, 4.5)?;
+    target.fill_path(&dot, &red, FillRule::Winding, zoom, None);
+    time(&mut target, &clock(seconds), width - 32.0, middle, zoom)?;
+    let stop = rounded(
+        Rect::from_xywh(width - 23.0, middle - 5.0, 10.0, 10.0)?,
+        2.0,
+    )?;
+    target.fill_path(&stop, &paint(255, 255), FillRule::Winding, zoom, None);
+    Some(target)
+}
+
+/// How wide a time is, in logical pixels.
+fn width(time: &str) -> f32 {
+    let widths = time.chars().map(|c| if c == ':' { 5.0 } else { 9.0 });
+    widths.sum::<f32>() - 3.0
+}
+
+/// Writes a time in white, up to `right` and around `middle`. Its few signs are drawn like
+/// those of a digital clock, so that this needs no font.
+fn time(target: &mut Pixmap, time: &str, right: f32, middle: f32, zoom: Transform) -> Option<()> {
+    const HALF: f32 = 5.0;
+    const WIDE: f32 = 6.0;
+    let mut path = PathBuilder::new();
+    let mut x = right - width(time);
+    for sign in time.chars() {
+        let Some(digit) = sign.to_digit(10) else {
+            for y in [middle - 2.5, middle + 2.5] {
+                path.push_circle(x + 1.0, y, 0.4);
+            }
+            x += 5.0;
+            continue;
+        };
+        // From above to below: the three lines that lie, and then those that stand.
+        let (lying, left, standing) = match digit {
+            0 => ([true, false, true], [true, true], [true, true]),
+            1 => ([false; 3], [false, false], [true, true]),
+            2 => ([true; 3], [false, true], [true, false]),
+            3 => ([true; 3], [false, false], [true, true]),
+            4 => ([false, true, false], [true, false], [true, true]),
+            5 => ([true; 3], [true, false], [false, true]),
+            6 => ([true; 3], [true, true], [false, true]),
+            7 => ([true, false, false], [false, false], [true, true]),
+            8 => ([true; 3], [true, true], [true, true]),
+            _ => ([true; 3], [true, false], [true, true]),
+        };
+        let heights = [middle - HALF, middle, middle + HALF];
+        for (y, _) in heights.into_iter().zip(lying).filter(|(_, is_on)| *is_on) {
+            path.move_to(x, y);
+            path.line_to(x + WIDE, y);
+        }
+        for (x, parts) in [(x, left), (x + WIDE, standing)] {
+            for (y, _) in heights.into_iter().zip(parts).filter(|(_, is_on)| *is_on) {
+                path.move_to(x, y);
+                path.line_to(x, y + HALF);
+            }
+        }
+        x += 9.0;
+    }
+    let stroke = Stroke {
+        width: 1.4,
+        ..icon_stroke()
+    };
+    target.stroke_path(&path.finish()?, &paint(255, 255), &stroke, zoom, None);
+    Some(())
 }
 
 /// What follows the pointer while a card is dragged: a smaller picture, below and to the

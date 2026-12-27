@@ -23,7 +23,7 @@ lint() { cargo clippy --quiet --all-targets --locked -- -D warnings; }
 tests() { cargo test --quiet --locked; }
 # znip in a headless Sway. Only CI has to have one.
 session() {
-	if [ -z "${CI:-}" ] && ! { command -v sway && command -v grim && command -v wl-paste; } >/dev/null; then
+	if [ -z "${CI:-}" ] && ! { command -v sway && command -v grim && command -v wl-paste && command -v ffmpeg; } >/dev/null; then
 		return 77
 	fi
 	# Cargo builds the helpers and the editor only when it runs all tests.

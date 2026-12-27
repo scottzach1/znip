@@ -1,6 +1,7 @@
 //! The surfaces for selecting, one for each monitor. For a region they show what was on
 //! it when it was captured, and get darker around the selection. To pick a window they
-//! are transparent, and only the window below the pointer gets lighter.
+//! are transparent, and only the window below the pointer gets lighter. For a recording
+//! they are transparent too, but otherwise as for a region.
 //!
 //! The picture is only drawn once, straight from the memory of the capture. The parts
 //! above it are single pixels that the compositor stretches, so moving the pointer costs
@@ -39,8 +40,8 @@ const EDGE: i32 = 3;
 
 /// Dropping it ends the selection.
 pub struct SelectView {
-    /// Shows the screen as it is, to pick a window.
-    is_live: bool,
+    /// To pick a window, where nothing gets darker.
+    only_windows: bool,
     screens: Vec<Screen>,
     keyboard: Option<WlKeyboard>,
     /// For the first four patches: what is around a region, or on a window.
@@ -86,7 +87,7 @@ impl Windows {
 
 struct Screen {
     info: OutputInfo,
-    /// What was on it. Not there if the view is live, or about to end.
+    /// What was on it. Not there if the monitor goes on, or the view is about to end.
     pixels: Option<Pixels>,
     /// That, or something transparent.
     picture: WlBuffer,
@@ -98,7 +99,7 @@ struct Screen {
 }
 
 /// A stretched pixel.
-struct Patch {
+pub struct Patch {
     surface: WlSurface,
     subsurface: WlSubsurface,
     viewport: WpViewport,
@@ -106,13 +107,21 @@ struct Patch {
     pixel: Option<WlBuffer>,
 }
 
+/// A part of a monitor.
+pub struct Place {
+    pub info: Box<OutputInfo>,
+    /// On a surface of that size, which covers the monitor.
+    pub part: Rect,
+    pub surface: Size,
+}
+
 /// What the user wants.
 pub enum Choice {
     Cancel,
-    /// A part of a monitor, on a surface of that size.
-    Region(Box<OutputInfo>, Pixels, Rect, Size),
-    /// A window, and the monitor with the pointer.
-    Window(Window, Box<OutputInfo>),
+    /// A part of a monitor, with what was on that if it is frozen.
+    Region(Place, Option<Pixels>),
+    /// A window, and the part of it that is on the monitor with the pointer.
+    Window(Window, Place),
 }
 
 impl SelectView {
@@ -133,6 +142,14 @@ impl SelectView {
         Ok(view)
     }
 
+    /// The same on monitors that go on.
+    pub fn live(wayland: &Wayland, windows: Vec<Placed>) -> Result<Self, String> {
+        let mut view = Self::new(wayland, [0, 0, 0, SHADE])?;
+        view.windows = Some(Windows::new(windows));
+        view.cover_all(wayland)?;
+        Ok(view)
+    }
+
     /// To pick one of these windows, which go from the bottom to the top.
     pub fn windows(wayland: &Wayland, placed: Vec<Placed>) -> Result<Self, String> {
         // Or it would be unclear what the keyboard and mouse are waiting for.
@@ -142,23 +159,29 @@ impl SelectView {
         // The colours have to be multiplied with how opaque they are.
         let light = ACCENT.map(|part| part / 4);
         let mut view = Self::new(wayland, light)?;
-        view.is_live = true;
+        view.only_windows = true;
         view.windows = Some(Windows::new(placed));
+        view.cover_all(wayland)?;
+        Ok(view)
+    }
+
+    /// Puts something transparent on every monitor.
+    fn cover_all(&mut self, wayland: &Wayland) -> Result<(), String> {
         for monitor in wayland.outputs() {
             let nothing = pixel(wayland, [0; 4])?;
             let screen = Screen::new(wayland, monitor, nothing, None)?;
-            view.screens.push(screen);
+            self.screens.push(screen);
         }
         // Without a surface nothing could end it.
-        if view.screens.is_empty() {
+        if self.screens.is_empty() {
             return Err("there is no monitor".into());
         }
-        Ok(view)
+        Ok(())
     }
 
     fn new(wayland: &Wayland, shade: [u32; 4]) -> Result<Self, String> {
         Ok(Self {
-            is_live: false,
+            only_windows: false,
             screens: Vec::new(),
             shade: pixel(wayland, shade)?,
             line: pixel(wayland, [u32::MAX; 4])?,
@@ -244,14 +267,15 @@ impl SelectView {
                 windows.pressed = hovered;
             }
         }
-        if self.is_live {
+        if self.only_windows {
             let windows = self.windows.as_mut()?;
             if is_release
                 && let Some(pressed) = windows.pressed.take()
                 && windows.hovered == Some(pressed)
             {
-                let window = windows.placed.get(pressed)?.window.clone();
-                return Some(Choice::Window(window, Box::new(screen.info.clone())));
+                let window = windows.placed.get(pressed)?;
+                let place = screen.place(screen.here(window.content), size);
+                return Some(Choice::Window(window.window.clone(), place));
             }
             if has_changed {
                 self.update();
@@ -271,14 +295,15 @@ impl SelectView {
                         Some(rect) => windows.snap(screen, rect),
                         None => pressed,
                     };
-                    Some(windows.placed.get(meant?)?.window.clone())
+                    windows.placed.get(meant?)
                 });
-                let info = Box::new(screen.info.clone());
                 if let Some(window) = meant {
-                    return Some(Choice::Window(window, info));
+                    let place = screen.place(screen.here(window.content), size);
+                    return Some(Choice::Window(window.window.clone(), place));
                 }
                 if let Some(rect) = rect {
-                    return Some(Choice::Region(info, screen.pixels.take()?, rect, size));
+                    let pixels = screen.pixels.take();
+                    return Some(Choice::Region(screen.place(rect, size), pixels));
                 }
             }
             _ => return None,
@@ -289,7 +314,7 @@ impl SelectView {
 
     /// Shows what would be captured now.
     fn update(&mut self) {
-        if self.is_live {
+        if self.only_windows {
             return self.highlight();
         }
         let mut dragged = None;
@@ -353,7 +378,7 @@ impl SelectView {
 }
 
 /// A buffer to stretch, with red, green, blue and opacity.
-fn pixel(wayland: &Wayland, [red, green, blue, alpha]: [u32; 4]) -> Result<WlBuffer, String> {
+pub fn pixel(wayland: &Wayland, [red, green, blue, alpha]: [u32; 4]) -> Result<WlBuffer, String> {
     let pixels = wayland.pixels.as_ref();
     let pixels = pixels.ok_or("the compositor lacks wp_single_pixel_buffer_manager_v1")?;
     Ok(pixels.create_u32_rgba_buffer(red, green, blue, alpha, &wayland.queue, Silent))
@@ -392,23 +417,8 @@ impl Screen {
         // Over bars too.
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
-        let nothing = Region::new(&wayland.compositor).map_err(|error| error.to_string())?;
-        let patch = |_| {
-            let surface = wayland.compositor.create_surface(queue);
-            // The pointer goes through to the picture.
-            surface.set_input_region(Some(nothing.wl_region()));
-            let parent = layer.wl_surface();
-            Patch {
-                subsurface: wayland
-                    .subcompositor
-                    .get_subsurface(&surface, parent, queue, Silent),
-                viewport: viewports.get_viewport(&surface, queue, Silent),
-                surface,
-                place: Rect::default(),
-                pixel: None,
-            }
-        };
-        let patches = (0..8).map(patch).collect();
+        let patch = |_| Patch::new(wayland, layer.wl_surface());
+        let patches = (0..8).map(patch).collect::<Result<_, _>>()?;
         // The compositor answers with the size.
         layer.commit();
         Ok(Self {
@@ -452,6 +462,14 @@ impl Screen {
         rect.intersection(size.unwrap_or_default())
     }
 
+    fn place(&self, part: Rect, surface: Size) -> Place {
+        Place {
+            info: Box::new(self.info.clone()),
+            part,
+            surface,
+        }
+    }
+
     /// The other way round.
     fn everywhere(&self, at: Point) -> Point {
         let (x, y) = self.info.logical_position.unwrap_or_default();
@@ -491,7 +509,27 @@ impl Drop for Screen {
 }
 
 impl Patch {
-    fn put(&mut self, place: Rect, pixel: &WlBuffer) {
+    pub fn new(wayland: &Wayland, parent: &WlSurface) -> Result<Self, String> {
+        let viewports = wayland.viewports.as_ref();
+        let viewports = viewports.ok_or("the compositor lacks wp_viewporter")?;
+        let queue = &wayland.queue;
+        let surface = wayland.compositor.create_surface(queue);
+        // The pointer goes through to what is below.
+        let nothing = Region::new(&wayland.compositor).map_err(|error| error.to_string())?;
+        surface.set_input_region(Some(nothing.wl_region()));
+        Ok(Self {
+            subsurface: wayland
+                .subcompositor
+                .get_subsurface(&surface, parent, queue, Silent),
+            viewport: viewports.get_viewport(&surface, queue, Silent),
+            surface,
+            place: Rect::default(),
+            pixel: None,
+        })
+    }
+
+    /// Shows with the next commit of its parent.
+    pub fn put(&mut self, place: Rect, pixel: &WlBuffer) {
         if place == self.place && (place.is_empty() || self.pixel.as_ref() == Some(pixel)) {
             return;
         }

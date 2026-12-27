@@ -1,19 +1,16 @@
 //! Dragging a card into another program, with the usual `wl_data_device`. The program gets
 //! a file, or the picture itself.
 
-use crate::clipboard::PNG;
+use crate::clipboard::{FILES, PNG, tell};
 use crate::daemon::App;
 use crate::draw;
 use crate::log::log;
 use crate::programs;
 use crate::store;
 use crate::wayland::{Silent, show};
-use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-use rustix::io::Errno;
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::shm::slot::SlotPool;
 use std::fs::File;
-use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 use wayland_client::backend::ObjectData;
@@ -26,7 +23,7 @@ use wayland_client::{Connection, QueueHandle};
 use znip_core::cards::CardId;
 use znip_core::name;
 
-const FILES: &str = "text/uri-list";
+const MP4: &str = "video/mp4";
 
 /// Marks the Wayland objects of this file, so that their events come here.
 struct Drags;
@@ -55,7 +52,9 @@ impl Drop for Drag {
 /// What a program can get.
 struct Dragged {
     number: u64,
-    picture: Arc<File>,
+    file: Arc<File>,
+    /// What is in it.
+    kind: &'static str,
     /// The line for [`FILES`].
     address: String,
 }
@@ -103,20 +102,26 @@ impl App {
         let picture = draw::dragged(small, scale).ok_or("there is no memory for it")?;
         let mut pool = SlotPool::new(4, &wayland.shm).map_err(|error| error.to_string())?;
 
-        let path = self.folder.lend(card, number, &stem)?;
+        let kind = if about.video.is_some() { MP4 } else { PNG };
+        let folder = match &self.recordings {
+            Ok(recordings) if kind == MP4 => recordings,
+            _ => &self.folder,
+        };
+        let path = folder.lend(card, number, &stem)?;
         let file = File::open(&path).map_err(|error| {
-            self.folder.take_back(number);
+            folder.take_back(number);
             format!("cannot drag the capture: {error}")
         })?;
         let dragged = Dragged {
             number,
-            picture: Arc::new(file),
+            file: Arc::new(file),
+            kind,
             address: format!("{}\r\n", name::uri(path.as_os_str().as_bytes())),
         };
         let source = manager.create_data_source(queue, dragged);
         // Most programs take the first one that they know.
         source.offer(FILES.into());
-        source.offer(PNG.into());
+        source.offer(kind.into());
         source.set_actions(DndAction::Copy);
         let icon = wayland.compositor.create_surface(queue);
         device.start_drag(Some(&source), origin, Some(&icon), serial);
@@ -140,7 +145,10 @@ impl App {
             return;
         };
         if !drag.is_dropped {
-            self.folder.take_back(number);
+            // Its card may be gone, and with it what kind it was. Numbers are never used twice.
+            for folder in std::iter::once(&self.folder).chain(&self.recordings) {
+                folder.take_back(number);
+            }
         }
         // The result of an editor from before a restart lets a card be dragged again.
         if self.drags.iter().all(|other| other.card != drag.card) {
@@ -161,7 +169,9 @@ impl App {
     pub fn forget_dragged(&mut self) {
         self.end_drag();
         self.drags.clear();
-        self.folder.take_all_back();
+        for folder in std::iter::once(&self.folder).chain(&self.recordings) {
+            folder.take_all_back();
+        }
     }
 }
 
@@ -175,8 +185,8 @@ impl Dispatch2<WlDataSource, App> for Dragged {
         _: &QueueHandle<App>,
     ) {
         match event {
-            source::Event::Send { mime_type, fd } if mime_type == PNG => {
-                app.pastes.give(self.picture.clone(), fd);
+            source::Event::Send { mime_type, fd } if mime_type == self.kind => {
+                app.pastes.give(self.file.clone(), fd);
             }
             source::Event::Send { mime_type, fd } if mime_type == FILES => {
                 if let Err(error) = tell(&fd, &self.address) {
@@ -192,20 +202,6 @@ impl Dispatch2<WlDataSource, App> for Dragged {
             source::Event::DndFinished => app.on_dropped(self.number, true),
             source::Event::Cancelled => app.on_dropped(self.number, false),
             _ => {}
-        }
-    }
-}
-
-/// Writes a line, which always fits into an empty pipe. Never waits.
-fn tell(to: &OwnedFd, line: &str) -> rustix::io::Result<()> {
-    fcntl_setfl(to, fcntl_getfl(to)? | OFlags::NONBLOCK)?;
-    loop {
-        match rustix::io::write(to, line.as_bytes()) {
-            Ok(length) if length < line.len() => return Err(Errno::AGAIN),
-            // It does not want it after all.
-            Ok(_) | Err(Errno::PIPE) => return Ok(()),
-            Err(Errno::INTR) => {}
-            Err(error) => return Err(error),
         }
     }
 }

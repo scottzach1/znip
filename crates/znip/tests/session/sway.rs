@@ -266,6 +266,24 @@ impl Sway {
         self.dir.join(format!("znip-{DISPLAY}"))
     }
 
+    /// The folder for recordings.
+    pub fn recordings(&self) -> PathBuf {
+        self.dir
+            .join(format!(".local/state/znip/recordings-{DISPLAY}"))
+    }
+
+    pub fn recorded_nothing(&self) -> bool {
+        let files = fs::read_dir(self.recordings());
+        files.is_ok_and(|mut files| files.next().is_none())
+    }
+
+    /// Lets znip find a script in place of a program.
+    pub fn replace_program(&self, name: &str, script: &str) {
+        let path = self.dir.join("bin").join(name);
+        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
+    }
+
     pub fn write_kept(&self, name: &str, text: &str) {
         fs::write(self.waiting().join(name), text).unwrap();
     }
@@ -410,6 +428,7 @@ impl Sway {
             .env("PATH", format!("{}:{path}", self.dir.join("bin").display()))
             .env("HOME", &self.dir)
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_STATE_HOME")
             .env_remove("BSPWM_SOCKET")
             .env("XDG_RUNTIME_DIR", &self.dir)
             .env("WAYLAND_DISPLAY", DISPLAY)

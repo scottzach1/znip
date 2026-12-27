@@ -1,4 +1,4 @@
-//! znip, screenshots for Wayland that wait in a corner. See docs/architecture.md.
+//! znip, screenshots and recordings for Wayland that wait in a corner. See docs/architecture.md.
 
 // They panic if they cannot write. log.rs does not. Not in Cargo.toml, as tests may.
 #![warn(clippy::print_stderr, clippy::print_stdout)]
@@ -16,6 +16,8 @@ mod editing;
 mod jobs;
 mod log;
 mod programs;
+mod record_view;
+mod recording;
 mod select_view;
 mod session;
 mod socket;

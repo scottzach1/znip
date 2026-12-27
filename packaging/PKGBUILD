@@ -10,6 +10,7 @@ license=(BSD-2-Clause OFL-1.1)
 depends=(glibc libgcc libglvnd libxkbcommon wayland)
 makedepends=(cargo git)
 optdepends=(
+	'ffmpeg: record the screen'
 	'libnotify: show errors of commands that a hotkey starts'
 	'opengl-driver: open the editor'
 	'zbspwm: capture windows, in river'

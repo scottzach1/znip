@@ -10,11 +10,13 @@ usage: znip COMMAND
   window [--pick]         capture the focused window, or the one clicked
   region                  capture a part of the screen
   select                  capture the window you click, or the part you drag over
+  record                  record the window you click, or the part you drag over.
+                          Run it again to stop
   clear                   close every card, unsaved ones too
   quit                    end the background process
   daemon                  be the background process, which captures start
 
-screen, window, region and select also take --copy and --save.
+screen, window, region, select and record also take --copy and --save.
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +43,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
         "window" => Target::Window,
         "region" => Target::Region,
         "select" => Target::Select,
+        "record" => Target::Record,
         _ => {
             let command = match command {
                 "clear" => Command::Ask(Request::Clear),
@@ -113,6 +116,7 @@ mod tests {
         asks("window --pick --save", Target::Pick, false, true);
         asks("region", Target::Region, false, false);
         asks("select --copy", Target::Select, true, false);
+        asks("record --save", Target::Record, false, true);
     }
 
     #[test]

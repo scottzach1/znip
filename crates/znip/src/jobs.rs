@@ -3,7 +3,8 @@
 use crate::capture::{Capture, Pixels, Progress};
 use crate::daemon::{App, Output, Task};
 use crate::log::log;
-use crate::select_view::{Choice, SelectView};
+use crate::recording::Order;
+use crate::select_view::{Choice, Place, SelectView};
 use crate::socket::Client;
 use crate::store;
 use crate::wayland::{Monitor, Wayland};
@@ -15,7 +16,7 @@ use smithay_client_toolkit::shell::wlr_layer::LayerSurface;
 use std::time::Duration;
 use znip_core::cards::{self, Action};
 use znip_core::geometry::{Rect, Size};
-use znip_core::message::{self, Failure, Target};
+use znip_core::message::{self, Done, Failure, Target};
 use znip_core::picture::Picture;
 use znip_core::selection;
 use znip_core::waiting::Waiting;
@@ -43,6 +44,8 @@ pub struct Job {
     about: Waiting,
     /// The windows that can be clicked on the frozen monitors, if any can.
     windows: Option<Vec<Placed>>,
+    /// What is selected becomes a recording.
+    is_video: bool,
     /// A new one for every step, so that nothing late counts for the next.
     id: u64,
     step: Step,
@@ -115,6 +118,9 @@ impl App {
     pub fn enqueue(&mut self, client: Client, capture: message::Capture) {
         if self.select_view().is_some() {
             client.fail("something is being selected already");
+        } else if capture.target == Target::Record && self.recording.is_some() {
+            self.stop_recording();
+            client.reply(Ok(Done::default()));
         } else if self.waiting.len() >= MAX_WAITING {
             client.fail("too many captures are waiting");
         } else {
@@ -149,7 +155,11 @@ impl App {
             Err(error) => return Err((client, Failure::Config(error))),
         }
         let begin = self.how_to_begin(&capture.target).and_then(|begin| {
-            self.folder.check_room()?;
+            if capture.target == Target::Record {
+                self.check_recordings()?;
+            } else {
+                self.folder.check_room()?;
+            }
             Ok(begin)
         });
         let begin = match begin {
@@ -163,7 +173,9 @@ impl App {
         if capture.save || self.config.after_capture.save {
             wanted.push(Action::Save);
         }
-        let is_region = matches!(capture.target, Target::Region | Target::Select);
+        let is_video = capture.target == Target::Record;
+        let has_windows = is_video || capture.target == Target::Select;
+        let is_region = has_windows || capture.target == Target::Region;
         self.job = Some(Job {
             client,
             wanted,
@@ -171,8 +183,10 @@ impl App {
                 subject: if is_region { "region" } else { "screen" }.into(),
                 taken: String::new(),
                 output: String::new(),
+                video: None,
             },
-            windows: (capture.target == Target::Select).then(Vec::new),
+            windows: has_windows.then(Vec::new),
+            is_video,
             id: 0,
             step: Step::Asking,
         });
@@ -191,7 +205,7 @@ impl App {
         Ok(match target {
             Target::Window => Begin::Ask(Question::Window),
             Target::Pick => Begin::Ask(Question::Windows),
-            Target::Select => {
+            Target::Select | Target::Record => {
                 next()?;
                 Begin::Ask(Question::Windows)
             }
@@ -277,7 +291,7 @@ impl App {
                 Some(job) if job.id == id => match job.step {
                     Step::Asking if job.windows.is_some() => {
                         log("no windows to click: zbspwm takes too long to answer");
-                        app.freeze();
+                        app.let_select();
                     }
                     Step::Asking => app.fail("zbspwm takes too long to answer"),
                     Step::Capturing { .. } => app.fail(TOO_LONG),
@@ -336,7 +350,7 @@ impl App {
                 Some(Output::Windows(Err(error))) => log(&format!("no windows to click: {error}")),
                 _ => log("a worker crashed"),
             }
-            return self.freeze();
+            return self.let_select();
         }
         let result = match result {
             Some(Output::Window(window, monitor)) => {
@@ -413,6 +427,9 @@ impl App {
         is_it: impl Fn(&Capture) -> bool,
         event: impl FnOnce(&Wayland, &mut Capture) -> Progress,
     ) {
+        if self.is_recorded_by(&is_it) {
+            return self.on_recording(event);
+        }
         match self.job.as_mut().map(|job| &mut job.step) {
             Some(Step::Capturing { capture, .. }) if is_it(capture) => {
                 match event(&self.wayland, capture) {
@@ -447,6 +464,21 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The windows are known, or nobody knows them.
+    fn let_select(&mut self) {
+        let Some(job) = &mut self.job else {
+            return;
+        };
+        if !job.is_video {
+            return self.freeze();
+        }
+        let windows = job.windows.take().unwrap_or_default();
+        match SelectView::live(&self.wayland, windows) {
+            Ok(view) => drop(self.enter(Step::Selecting(view))),
+            Err(error) => self.fail(&error),
         }
     }
 
@@ -528,16 +560,41 @@ impl App {
         }
         match choice {
             Choice::Cancel => self.stop(Failure::Cancelled),
-            Choice::Region(info, pixels, part, surface) => {
-                self.show_on(&info);
-                self.read(pixels, Some((part, surface)));
+            Choice::Region(place, None) => self.record_place(place),
+            Choice::Window(window, place) if self.job.as_ref().is_some_and(|job| job.is_video) => {
+                if let Some(job) = &mut self.job {
+                    job.about.subject = window.app_id;
+                }
+                self.record_place(place);
             }
-            Choice::Window(window, info) => {
+            Choice::Region(place, Some(pixels)) => {
+                self.show_on(&place.info);
+                self.read(pixels, Some((place.part, place.surface)));
+            }
+            Choice::Window(window, Place { info, .. }) => {
                 if let Err(error) = self.capture_window(window, Some(*info)) {
                     self.fail(&error);
                 }
             }
         }
+    }
+
+    /// The user has selected what to record.
+    fn record_place(&mut self, place: Place) {
+        self.show_on(&place.info);
+        // Also takes the selection off the screen, before the first frame.
+        let Some(job) = self.job.take() else {
+            return;
+        };
+        let mut about = job.about;
+        about.taken = ZonedDateTime::now().to_string();
+        let order = Order {
+            client: job.client,
+            wanted: job.wanted,
+            about,
+        };
+        self.record(order, place);
+        self.next();
     }
 
     /// Lets a worker make a picture, or one of a part that was selected on a surface of

@@ -50,7 +50,7 @@ dev/check.sh origin/main lint format tests
 Available checks: `lint`, `tests`, `session`, `format`, `rules`, `dependencies`, `scripts`, `workflows`, `leaks`, `live_secrets`, and `commits`.
 
 - `dev/tools.sh` downloads the pinned helper tools (`actionlint`, `ast-grep`, `cargo-deny`, `gitleaks`, `shellcheck`, `trufflehog`, `zizmor`) into `${XDG_CACHE_HOME:-$HOME/.cache}/znip-tools/bin` and verifies their SHA-256 checksums on every run. The tools are x86_64 Linux programs, and downloading them needs `curl`, `unzip`, and `sha256sum`.
-- `session` runs integration tests inside headless Sway instances. It requires `sway`, `grim`, and `wl-clipboard` (`wl-paste`); locally it is skipped if any of those are missing.
+- `session` runs integration tests inside headless Sway instances. It requires `sway`, `grim`, `wl-clipboard` (`wl-paste`), and `ffmpeg`; locally it is skipped if any of those are missing.
 - CI splits the suite into two workflows (`checks` and `tests`) running on pull requests, pushes to `main`, and weekly.
 
 When fixing a bug class that could recur, add an automated guardrail alongside the fix:

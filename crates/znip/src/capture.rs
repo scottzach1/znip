@@ -1,4 +1,4 @@
-//! Capturing one frame of a monitor or a window with `ext-image-copy-capture-v1`.
+//! Capturing frames of a monitor or a window with `ext-image-copy-capture-v1`.
 
 use crate::daemon::App;
 use crate::wayland::{Silent, Wayland};
@@ -17,7 +17,7 @@ use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_captu
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::{
     self as session, ExtImageCopyCaptureSessionV1,
 };
-use znip_core::geometry::Size;
+use znip_core::geometry::{Rect, Size};
 use znip_core::picture::{Format, Picture, Transform};
 
 /// How often to try if the source changes its size meanwhile.
@@ -34,6 +34,8 @@ pub struct Capture {
     is_changed: bool,
     frame: Option<Frame>,
     tries: u32,
+    /// The memory of an earlier frame, to use again.
+    spare: Option<Pixels>,
 }
 
 /// A format with its code.
@@ -66,7 +68,14 @@ impl Capture {
     pub fn of_output(wayland: &Wayland, output: &WlOutput) -> Self {
         let queue = &wayland.queue;
         let source = wayland.output_sources.create_source(output, queue, Silent);
-        Self::new(wayland, &source)
+        Self::new(wayland, &source, Options::empty())
+    }
+
+    /// To go on with [`Self::again`]. Has the mouse pointer in it.
+    pub fn to_record(wayland: &Wayland, output: &WlOutput) -> Self {
+        let queue = &wayland.queue;
+        let source = wayland.output_sources.create_source(output, queue, Silent);
+        Self::new(wayland, &source, Options::PaintCursors)
     }
 
     pub fn of_window(
@@ -76,12 +85,12 @@ impl Capture {
         let sources = wayland.window_sources.as_ref();
         let sources = sources.ok_or("the compositor cannot capture windows")?;
         let source = sources.create_source(window, &wayland.queue, Silent);
-        Ok(Self::new(wayland, &source))
+        Ok(Self::new(wayland, &source, Options::empty()))
     }
 
-    fn new(wayland: &Wayland, source: &ExtImageCaptureSourceV1) -> Self {
+    fn new(wayland: &Wayland, source: &ExtImageCaptureSourceV1, options: Options) -> Self {
         let captures = &wayland.captures;
-        let session = captures.create_session(source, Options::empty(), &wayland.queue, Captured);
+        let session = captures.create_session(source, options, &wayland.queue, Captured);
         source.destroy();
         Self {
             session,
@@ -91,7 +100,20 @@ impl Capture {
             is_changed: false,
             frame: None,
             tries: 0,
+            spare: None,
         }
+    }
+
+    /// Captures another frame, once something has changed. `spare` is an earlier one that
+    /// nobody needs any more.
+    pub fn again(&mut self, wayland: &Wayland, spare: Option<Pixels>) -> Progress {
+        self.spare = spare.or(self.spare.take());
+        // A new size starts one by itself.
+        if self.frame.is_some() {
+            return Progress::Waiting;
+        }
+        self.tries = 0;
+        self.start(wayland)
     }
 
     fn on_session(&mut self, event: session::Event, wayland: &Wayland) -> Progress {
@@ -175,7 +197,7 @@ impl Capture {
         }
     }
 
-    fn frame(&self, wayland: &Wayland) -> Result<Frame, String> {
+    fn frame(&mut self, wayland: &Wayland) -> Result<Frame, String> {
         let Size { width, height } = self.size;
         if width == 0 || height == 0 {
             return Err("there is nothing to capture. Is the monitor on?".into());
@@ -191,8 +213,12 @@ impl Capture {
         let ((len, row), (width, height)) =
             len.zip(row).zip(sides).ok_or("the picture is too large")?;
         // Its own memory, which goes to a worker with the picture.
-        let mut pool = RawPool::new(len, &wayland.shm)
-            .map_err(|error| format!("no memory for the picture: {error}"))?;
+        let spare = self.spare.take();
+        let mut pool = match spare.filter(|spare| (spare.size, spare.code) == (self.size, code)) {
+            Some(spare) => spare.pool,
+            None => RawPool::new(len, &wayland.shm)
+                .map_err(|error| format!("no memory for the picture: {error}"))?,
+        };
         let queue = &wayland.queue;
         let buffer = pool.create_buffer(0, width, height, row, code, Silent, queue);
         let frame = self.session.create_frame(queue, Captured);
@@ -242,6 +268,17 @@ impl Pixels {
 
     pub fn turned(&self) -> wl_output::Transform {
         self.turned
+    }
+
+    /// The size of the picture in it, the right way up.
+    pub fn upright(&self) -> Size {
+        self.transform.upright(self.size)
+    }
+
+    /// Takes a moment, so only for workers. Like [`Self::read`], but only a part.
+    pub fn read_part(&mut self, part: Rect) -> Result<Picture, String> {
+        let frame = self.pool.mmap();
+        Picture::read_part(frame, self.size, self.format, self.transform, part)
     }
 
     /// Takes a moment, so only for workers.

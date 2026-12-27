@@ -15,21 +15,24 @@ crates/core/src/          pure logic: no Wayland, sockets, files, processes, or 
   selection.rs            Selection: drag state and surface-to-pixel coordinate mapping
   bspwm.rs                zbspwm wire queries and JSON response parsers
   windows.rs              hit-testing, drag-to-window snapping, and occlusion math
-  waiting.rs              waiting capture metadata and 500 MB room check
+  waiting.rs              waiting capture metadata, 500 MB room check, and free disk check
+  recording.rs            frame timing, and the frame and control around a recording
 
 crates/znip/src/
   main.rs                 CLI entry point and daemon dispatch
   cli.rs                  argument parsing, usage text, and exit codes
   client.rs               daemon discovery/startup, IPC exchange, user error reporting
-  programs.rs             only place allowed to spawn processes (daemon, znip-edit, notify-send)
+  programs.rs             only place allowed to spawn processes (daemon, znip-edit, ffmpeg, notify-send)
   daemon.rs               App state, calloop event loop, and effect execution
   jobs.rs                 capture job state machine and queue
   editing.rs              tracking open znip-edit sessions and applying results
+  recording.rs            the recording under way: frames, encoder worker, and its end
   session.rs              $XDG_RUNTIME_DIR validation, socket/log/waiting paths, and flock
   socket.rs               Unix listener, bounded request reader, and client replies
   wayland.rs              Wayland globals, output/seat/toplevel tracking, SCTK handlers
   capture.rs              ext-image-copy-capture-v1 sessions and shared-memory buffers
   card_view.rs            layer-shell card surfaces and pointer hit/drag tracking
+  record_view.rs          red frame and control around a recording
   select_view.rs          frozen/live selection surfaces, stretched single-pixel patches, Escape key
   draw.rs                 tiny-skia card, button, icon, and drag-thumbnail rendering
   clipboard.rs            ext-data-control-v1 ownership and rate-limited paste workers
@@ -72,7 +75,7 @@ packaging/
 // core::message
 enum Request { Capture(Capture), Clear, Edited(CardId), Quit }
 struct Capture { target: Target, copy: bool, save: bool }
-enum Target { Screen { output: Option<String> }, Window, Pick, Region, Select }
+enum Target { Screen { output: Option<String> }, Window, Pick, Region, Select, Record }
 struct Reply { version: String, result: Result<Done, Failure> }
 enum Failure { Failed(String), Config(String), Cancelled }   // exit codes 1, 2, 3
 
@@ -86,6 +89,7 @@ struct Card {
     is_written: bool,       // PNG in waiting folder; actions wait until true
     wanted: Vec<Action>,    // requested actions queued for once written
     running: Vec<Action>,   // currently executing actions
+    video: Option<Option<u32>>, // a recording, and its seconds if known; no Edit
     is_leaving: bool,       // hidden from view, discarded once nothing is running
     ...
 }
@@ -119,6 +123,9 @@ Each capture advances through a sequence of `Step` variants:
 | `window --pick` | `Asking` → `Selecting` → `Capturing` → `Reading` |
 | `region` | `Freezing` → `Selecting` → `Reading` |
 | `select` | `Asking` → `Freezing` → `Selecting` → `Reading` (with `Capturing` before `Reading` when a window is chosen) |
+| `record` | `Asking` → `Selecting` |
+
+After `Selecting`, `record` hands over to `App::recording`, which is not a job, so screenshots work during a recording. Its card is added only when `ffmpeg` has finished the file.
 
 Once `Reading` finishes, the job ends and hands ownership to `Cards`: a worker compresses and writes the PNG, and the CLI receives its reply once the write (and any requested `--copy` or `--save`) completes.
 
@@ -128,7 +135,7 @@ Each `Step` owns its Wayland buffers and surfaces, so dropping a step automatica
 
 If the CLI disconnects mid-capture, non-interactive captures continue without replying, whereas `Selecting` cancels immediately so an orphaned full-screen overlay cannot remain stuck on screen.
 
-**Declarative card visibility.** Individual steps never show or hide card surfaces manually. On every loop iteration, `CardView::refresh` checks `App::hides_cards()`, which returns `true` only during monitor `Capturing`, `Freezing`, and `Selecting`. No failure path can leave cards stuck hidden, and no timer event can reveal them mid-capture.
+**Declarative card visibility.** Individual steps never show or hide card surfaces manually. On every loop iteration, `CardView::refresh` checks `App::hides_cards()`, which returns `true` only during monitor `Capturing`, `Freezing`, and `Selecting`. `refresh` also hides the cards of a monitor where they could be in a recording. No failure path can leave cards stuck hidden, and no timer event can reveal them mid-capture.
 
 ## Threading and shutdown
 
@@ -136,8 +143,8 @@ The single `calloop` event loop owns all Wayland objects. Background workers rec
 
 On `znip quit` or compositor disconnect:
 
-1. Mark the daemon ending, cancel any in-progress drag, and fail active or queued jobs (parking new non-`Quit` clients so they reconnect to a fresh daemon).
-2. Keep running the event loop until all `Task::Write` and `Task::Save` workers finish, including saves queued behind an in-flight PNG write. Active paste transfers are not waited on.
+1. Mark the daemon ending, stop and keep a recording, cancel any in-progress drag, and fail active or queued jobs (parking new non-`Quit` clients so they reconnect to a fresh daemon).
+2. Keep running the event loop until all `Task::Write`, `Task::Save` and `Task::Record` workers finish, including saves queued behind an in-flight PNG write. Active paste transfers are not waited on.
 3. Unlink the socket, release the lock file, remove the listener, drop parked clients, reply `Ok` to `znip quit`, and exit.
 
 ## Error handling

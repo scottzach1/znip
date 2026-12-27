@@ -226,7 +226,7 @@ impl LayerShellHandler for App {
     ) {
         let (width, height) = configure.new_size;
         let size = Size { width, height };
-        if !self.on_select_configured(layer, size) {
+        if !self.on_select_configured(layer, size) && !self.on_record_configured(layer, size) {
             self.view.configured(layer, size);
         }
     }
@@ -309,6 +309,7 @@ impl PointerHandler for App {
             if let Some(choice) = choice {
                 self.choose(choice);
             }
+            self.on_record_pointer(event);
             let now = self.now();
             match self.view.on_pointer(event, now) {
                 Some(Wish::Click(card, action)) => {

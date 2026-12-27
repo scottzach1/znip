@@ -18,7 +18,7 @@ use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::protocol::wl_surface::WlSurface;
 use znip_core::cards::{self, Action, CardId, Cards, Scene};
 use znip_core::config::Corner;
-use znip_core::geometry::{Point, Size};
+use znip_core::geometry::{Point, Rect, Size};
 use znip_core::picture::Picture;
 
 /// After closing a card another one takes its place. A click that follows at once was
@@ -84,13 +84,15 @@ pub enum Wish {
 
 impl CardView {
     /// Brings every surface up to date. While `is_hidden` they are transparent, for
-    /// everything that is captured after this over the same connection.
+    /// everything that is captured after this over the same connection. The same goes for the
+    /// monitor whose cards would be in what is `recorded`.
     pub fn refresh(
         &mut self,
         wayland: &Wayland,
         cards: &Cards,
         pictures: &HashMap<CardId, Picture>,
         is_hidden: bool,
+        recorded: Option<(&str, Rect)>,
         now: u64,
     ) {
         let outputs: Vec<_> = wayland.outputs().collect();
@@ -123,7 +125,10 @@ impl CardView {
                 continue;
             };
             let mut scene = Scene::default();
-            if !is_hidden {
+            let is_recorded = recorded.is_some_and(|(output, part)| {
+                output == name && !cards::strip(corner, size).intersection(part).is_empty()
+            });
+            if !is_hidden && !is_recorded {
                 let height = i32::try_from(size.height).unwrap_or(i32::MAX);
                 scene = cards.scene(name, &names, height);
             }

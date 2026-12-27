@@ -1,12 +1,14 @@
 //! The background process: its event loop, and what happens to the cards.
 
+use crate::capture::Pixels;
 use crate::card_view::CardView;
-use crate::clipboard::{self, Pastes};
+use crate::clipboard::{self, Copied, Pastes};
 use crate::desktop::Desktop;
 use crate::drag::Drag;
 use crate::jobs::{Job, Shot};
 use crate::log::log;
 use crate::programs;
+use crate::recording::{Order, Recorded, Recording};
 use crate::session::Session;
 use crate::socket::{self, Client};
 use crate::store::{self, Folder, Version};
@@ -38,12 +40,17 @@ pub struct App {
     pub config: Config,
     pub desktop: Desktop,
     pub folder: Folder,
+    /// For recordings, or why there is none.
+    pub recordings: Result<Folder, String>,
     /// Where the editor finds this daemon, or the next one.
     pub socket: PathBuf,
     pub workers: Sender<Finished<Output>>,
     pub job: Option<Job>,
     /// Ends the step under way if it takes too long.
     pub limit: Option<RegistrationToken>,
+    pub recording: Option<Recording>,
+    /// For recordings that are over, until their files are complete.
+    pub orders: HashMap<CardId, Order>,
     pub waiting: VecDeque<(Client, message::Capture)>,
     pub cards: Cards,
     pub view: CardView,
@@ -87,6 +94,8 @@ pub enum Task {
     Replace(CardId, Version),
     /// Read the captures from before a restart.
     Find,
+    /// Make a video from the frames of a recording.
+    Record(CardId),
 }
 
 /// What workers find out or do.
@@ -104,6 +113,9 @@ pub enum Output {
     Closed(Result<(), String>),
     /// With the size of the whole picture.
     Edited(Result<(Size, Picture), String>),
+    /// A frame that the worker of a recording has read.
+    Spare(Pixels),
+    Recorded(Result<Recorded, String>),
 }
 
 /// A capture from before a restart.
@@ -160,17 +172,33 @@ pub fn run(session: &Session) -> Result<(), String> {
     let mut event_loop: EventLoop<App> = EventLoop::try_new().map_err(|e| e.to_string())?;
     let handle = event_loop.handle();
     let (workers, results) = channel::channel();
+    // Other programs may still read what they got before a restart, but not before a reboot.
+    let is_new = !session.waiting().exists();
     let folder = Folder::open(session.waiting())?;
-    let found = folder.ids();
+    let recordings = session.recordings().and_then(Folder::open);
+    let mut found = folder.ids();
+    match &recordings {
+        Ok(recordings) => {
+            if is_new {
+                recordings.take_all_back();
+            }
+            found.extend(recordings.ids());
+            found.sort_unstable();
+        }
+        Err(error) => log(&format!("cannot record: {error}")),
+    }
     let mut app = App {
         wayland,
         config: Config::default(),
         desktop: Desktop::new(session),
         folder,
+        recordings,
         socket: session.socket(),
         workers,
         job: None,
         limit: None,
+        recording: None,
+        orders: HashMap::new(),
         waiting: VecDeque::new(),
         cards: Cards::default(),
         view: CardView::default(),
@@ -251,6 +279,9 @@ fn receive(
 ) -> Result<(), String> {
     let token = handle.insert_source(results, |event, (), app| {
         if let channel::Event::Msg(Finished { id, result }) = event {
+            if let Some(Output::Spare(pixels)) = result {
+                return app.on_spare(id, pixels);
+            }
             match app.tasks.remove(&id) {
                 Some(task) => app.on_task(task, result),
                 None => app.on_step(id, result),
@@ -293,6 +324,7 @@ impl App {
         self.is_ending = true;
         self.end_drag();
         self.end_jobs();
+        self.stop_recording();
     }
 
     pub fn configure(&mut self, config: Config) {
@@ -313,9 +345,17 @@ impl App {
     /// Shows the cards as they are now, and wakes up when the next one times out.
     pub fn refresh(&mut self) {
         let is_hidden = self.hides_cards();
+        // Or they would be in the recording.
+        let recorded = self.recording.as_ref().map(Recording::place);
         let now = self.now();
-        self.view
-            .refresh(&self.wayland, &self.cards, &self.pictures, is_hidden, now);
+        self.view.refresh(
+            &self.wayland,
+            &self.cards,
+            &self.pictures,
+            is_hidden,
+            recorded,
+            now,
+        );
         let next = self.cards.next_expiry();
         if next == self.alarm.map(|(time, _)| time) {
             return;
@@ -339,14 +379,34 @@ impl App {
     /// Runs a worker. The daemon does not end before those that write have finished.
     pub fn begin(&mut self, task: Task, work: impl FnOnce() -> Output + Send + 'static) {
         let id = self.new_id();
+        self.begin_as(id, task, work);
+    }
+
+    /// The same with a number that is known already.
+    pub fn begin_as(
+        &mut self,
+        id: u64,
+        task: Task,
+        work: impl FnOnce() -> Output + Send + 'static,
+    ) {
         self.tasks.insert(id, task);
         work::start(&self.workers, id, work);
+    }
+
+    /// Where the files of a card are.
+    pub fn folder_of(&self, card: CardId) -> &Folder {
+        let about = self.about.get(&card);
+        let recordings = self.recordings.as_ref().ok();
+        recordings
+            .filter(|_| about.is_some_and(|about| about.video.is_some()))
+            .unwrap_or(&self.folder)
     }
 
     /// Whether files are still being written. Reading old ones can stop at any time. The
     /// result of an editor waits for the next daemon.
     fn has_to_write(&self) -> bool {
-        let is_write = |task: &Task| matches!(task, Task::Write(_) | Task::Save(_));
+        let is_write =
+            |task: &Task| matches!(task, Task::Write(_) | Task::Save(_) | Task::Record(_));
         self.tasks.values().any(is_write)
     }
 
@@ -381,6 +441,14 @@ impl App {
                 Vec::new()
             }
             (Task::Find, _) => Vec::new(),
+            (Task::Record(card), result) => {
+                let result = match result {
+                    Some(Output::Recorded(result)) => result,
+                    _ => Err("recording crashed".into()),
+                };
+                self.on_recorded(card, result);
+                Vec::new()
+            }
             (Task::Edit(card, number), result) => {
                 let result = match result {
                     Some(Output::Closed(result)) => result,
@@ -408,13 +476,11 @@ impl App {
         for effect in effects {
             match effect {
                 Effect::Copy(card) => {
-                    let picture = File::open(self.folder.picture(card))
-                        .map_err(|error| format!("cannot copy the capture: {error}"));
                     let copied = if self.is_ending {
                         // It would be gone with the daemon, so better keep the capture.
                         Err("cannot copy, as the background process ends".into())
                     } else {
-                        picture.and_then(|file| clipboard::copy(&mut self.wayland, file))
+                        self.copy(card)
                     };
                     let now = self.now();
                     let copied = copied.map(|()| None);
@@ -424,9 +490,9 @@ impl App {
                 Effect::Save(card) => self.save(card),
                 Effect::Edit(card) => self.edit(card),
                 Effect::Discard(card) => {
+                    self.folder_of(card).remove(card);
                     self.pictures.remove(&card);
                     self.about.remove(&card);
-                    self.folder.remove(card);
                     // Its window would have nothing to give its result to.
                     if let Some((_, Some(mut editor))) = self.editors.remove(&card) {
                         let _ = editor.write_all(b"q");
@@ -442,20 +508,41 @@ impl App {
         }
     }
 
+    /// Lets programs paste a capture. Of a recording they get the file, which stays when the
+    /// card is gone.
+    fn copy(&mut self, card: CardId) -> Result<(), String> {
+        let error = |error| format!("cannot copy the capture: {error}");
+        let about = self.about.get(&card).filter(|about| about.video.is_some());
+        let copied = if let Some(about) = about {
+            let stem = store::stem(&self.config, about)?;
+            let number = self.new_id();
+            Copied::video(self.folder_of(card).lend(card, number, &stem)?)
+        } else {
+            Copied::picture(File::open(self.folder.picture(card)).map_err(error)?)
+        };
+        clipboard::copy(&mut self.wayland, copied)
+    }
+
     /// Copies a waiting capture into the user's folder.
     fn save(&mut self, card: CardId) {
         let config = self.config.clone();
         let about = self.about.get(&card).cloned();
-        let picture = self.folder.picture(card);
+        let folder = self.folder_of(card).clone();
         let save = move || {
             let about = about.ok_or("the capture is gone")?;
             let home = std::env::var("HOME").ok();
-            let directory = config.directory(home.as_deref())?;
+            let (directory, file, ending) = if about.video.is_some() {
+                let directory = config.recordings(home.as_deref())?;
+                (directory, folder.video(card), "mp4")
+            } else {
+                let directory = config.directory(home.as_deref())?;
+                (directory, folder.picture(card), "png")
+            };
             let stem = store::stem(&config, &about)?;
-            let path = store::save(Path::new(&directory), &stem, |to| {
-                let copy = File::open(&picture).and_then(|mut from| std::io::copy(&mut from, to));
+            let path = store::save(Path::new(&directory), &stem, ending, |to| {
+                let copy = File::open(&file).and_then(|mut from| std::io::copy(&mut from, to));
                 copy.map(drop)
-                    .map_err(|error| format!("cannot save the picture: {error}"))
+                    .map_err(|error| format!("cannot save the capture: {error}"))
             })?;
             Ok(path.to_string_lossy().into())
         };
@@ -465,7 +552,9 @@ impl App {
     /// Closes everything, also what a restart has found.
     fn clear(&mut self) {
         for id in self.damaged.drain(..).chain(self.finding.drain(..)) {
-            self.folder.remove(id);
+            for folder in std::iter::once(&self.folder).chain(&self.recordings) {
+                folder.remove(id);
+            }
         }
         self.forget_dragged();
         let effects = self.cards.clear(self.now());
@@ -478,20 +567,27 @@ impl App {
             return;
         }
         self.finding.clone_from(&ids);
-        let folder = self.folder.clone();
+        let (folder, recordings) = (self.folder.clone(), self.recordings.clone());
         let scale = self.wayland.largest_scale();
         self.begin(Task::Find, move || {
             let (mut found, mut damaged) = (Vec::new(), Vec::new());
             for id in ids {
-                match folder.read(id) {
+                match read(id, &folder, recordings.as_ref().ok()) {
                     Ok((picture, about)) => found.push(Found {
                         id,
-                        size: picture.size,
+                        size: about.as_ref().and_then(|about| about.video).map_or(
+                            picture.size,
+                            |video| Size {
+                                width: video.width,
+                                height: video.height,
+                            },
+                        ),
                         thumbnail: picture.shrink(cards::thumbnail(picture.size, scale)),
                         about: about.unwrap_or_else(|| Waiting {
                             subject: "capture".into(),
                             taken: ZonedDateTime::now().to_string(),
                             output: String::new(),
+                            video: None,
                         }),
                     }),
                     Err(error) => {
@@ -517,10 +613,29 @@ impl App {
                 continue;
             }
             self.cards.restore(id, size, about.output.clone(), now);
+            if let Some(video) = about.video {
+                self.cards.set_video(id, video.seconds);
+            }
             self.pictures.insert(id, thumbnail);
             self.about.insert(id, about);
             // From an editor that a daemon before this one had started.
             self.replace(id);
         }
+    }
+}
+
+/// Reads a capture from before a restart from the folder that it is in.
+fn read(
+    id: CardId,
+    folder: &Folder,
+    recordings: Option<&Folder>,
+) -> Result<(Picture, Option<Waiting>), String> {
+    let Some(recordings) = recordings.filter(|folder| folder.picture(id).exists()) else {
+        return folder.read(id);
+    };
+    match store::is_complete(&recordings.video(id)) {
+        Ok(true) => recordings.read(id),
+        Ok(false) => Err("the recording is not complete".into()),
+        Err(error) => Err(error.to_string()),
     }
 }

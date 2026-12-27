@@ -37,6 +37,8 @@ pub enum Target {
     Region,
     /// The window that the user clicks, or the part of a monitor that they drag over.
     Select,
+    /// The same, but as a video. While there is a recording, it ends that instead.
+    Record,
 }
 
 /// Has the version so that a command can tell when the daemon is an older one. Unknown
@@ -113,7 +115,7 @@ mod tests {
     #[test]
     fn messages_survive_the_way() {
         let output = Some("HDMI-A-1\n".to_string());
-        for target in [Target::Screen { output }, Target::Window, Target::Select] {
+        for target in [Target::Screen { output }, Target::Record, Target::Select] {
             let (copy, save) = (true, false);
             let request = Request::Capture(Capture { target, copy, save });
             let line = encode(&request).unwrap();

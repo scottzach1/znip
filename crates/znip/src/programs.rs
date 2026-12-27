@@ -1,4 +1,4 @@
-//! The programs that znip starts: itself, its editor and `notify-send`. The only place
+//! The programs that znip starts: itself, its editor, `ffmpeg` and `notify-send`. The only place
 //! that may, so that nothing else can run what an app id or a path says.
 
 use crate::session::Session;
@@ -8,6 +8,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use znip_core::geometry::Size;
 
 /// Starts a daemon that outlives this command and its terminal.
 pub fn daemon(session: &Session) -> Result<Child, String> {
@@ -44,10 +45,58 @@ pub fn editor(capture: &Path, result: &Path, socket: &Path) -> Result<Child, Str
         .map_err(error)
 }
 
+/// Whether `ffmpeg` is installed.
+pub fn has_encoder() -> bool {
+    let folders = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&folders).any(|folder| folder.join("ffmpeg").is_file())
+}
+
+/// Starts to make an H.264 video from the frames written to it, with 3 bytes for each pixel
+/// and nothing between them. The end of its input ends it, also when znip crashes.
+pub fn encoder(to: &Path, size: Size, rate: u32) -> Result<Child, String> {
+    let Size { width, height } = size;
+    Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-n"])
+        .args(["-f", "rawvideo", "-pixel_format", "rgb24"])
+        .args(["-video_size", &format!("{width}x{height}")])
+        .args(["-framerate", &rate.to_string(), "-i", "pipe:0"])
+        // The colours of nearly all videos. Players guess others if nothing says so.
+        .args([
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+        ])
+        .args(["-colorspace", "bt709", "-color_range", "tv"])
+        .args(["-color_primaries", "bt709", "-color_trc", "bt709"])
+        // Fast enough for a large monitor. Text stays sharp.
+        .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"])
+        // Every two seconds a place to jump to.
+        .args(["-g", &(2 * rate).to_string()])
+        // Lets a browser play it before it has everything.
+        .args(["-movflags", "+faststart", "-f", "mp4"])
+        .arg(to)
+        .current_dir("/")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|error| format!("cannot start ffmpeg: {error}"))
+}
+
 /// Waits for the editor. The error is the last thing it said.
-pub fn wait_for_editor(mut editor: Child) -> Result<(), String> {
+pub fn wait_for_editor(editor: Child) -> Result<(), String> {
+    // Done, or closed by the user.
+    wait(editor, &[0, 3])
+}
+
+/// Waits for `ffmpeg` in the same way.
+pub fn wait_for_encoder(encoder: Child) -> Result<(), String> {
+    wait(encoder, &[0])
+}
+
+fn wait(mut program: Child, good: &[i32]) -> Result<(), String> {
     let mut said = Vec::new();
-    if let Some(mut stderr) = editor.stderr.take() {
+    if let Some(mut stderr) = program.stderr.take() {
         let mut part = [0; 4096];
         while let Ok(length @ 1..) = stderr.read(&mut part) {
             said.extend_from_slice(&part[..length]);
@@ -56,9 +105,8 @@ pub fn wait_for_editor(mut editor: Child) -> Result<(), String> {
         }
     }
     #[expect(clippy::disallowed_methods, reason = "it has its own thread")]
-    let ended = editor.wait().map_err(|error| error.to_string())?;
-    // Done, or closed by the user.
-    if matches!(ended.code(), Some(0 | 3)) {
+    let ended = program.wait().map_err(|error| error.to_string())?;
+    if ended.code().is_some_and(|code| good.contains(&code)) {
         return Ok(());
     }
     let last = last_line(&said).unwrap_or_else(|| ended.to_string());

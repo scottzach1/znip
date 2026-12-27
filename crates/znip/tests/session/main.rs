@@ -17,6 +17,7 @@ mod editor;
 mod hand;
 mod pick;
 mod picture;
+mod record;
 mod region;
 mod select;
 mod sway;

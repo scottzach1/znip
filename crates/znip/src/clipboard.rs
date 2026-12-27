@@ -10,7 +10,9 @@ use rustix::io::Errno;
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use std::fs::File;
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -28,6 +30,7 @@ use wayland_protocols::ext::data_control::v1::client::ext_data_control_offer_v1:
 use wayland_protocols::ext::data_control::v1::client::ext_data_control_source_v1::{
     self as source, ExtDataControlSourceV1,
 };
+use znip_core::name;
 
 pub const PNG: &str = "image/png";
 /// How many seconds a program may stop reading before it gets no more.
@@ -89,12 +92,31 @@ impl Pastes {
     }
 }
 
-/// A picture that was copied. The open file keeps it after its card and even its name
-/// are gone, until something else is copied.
-struct Copied(Arc<File>);
+/// How most programs name a file that is copied.
+pub const FILES: &str = "text/uri-list";
+/// How the file managers of GNOME and others do.
+const GNOME_FILES: &str = "x-special/gnome-copied-files";
 
-/// Puts a picture into the clipboard.
-pub fn copy(wayland: &mut Wayland, picture: File) -> Result<(), String> {
+/// What was copied, until something else is.
+pub enum Copied {
+    /// The open file keeps it after its card and even its name are gone.
+    Picture(Arc<File>),
+    /// The address of a file.
+    Video(String),
+}
+
+impl Copied {
+    pub fn picture(file: File) -> Self {
+        Self::Picture(Arc::new(file))
+    }
+
+    pub fn video(path: PathBuf) -> Self {
+        Self::Video(name::uri(path.as_os_str().as_bytes()))
+    }
+}
+
+/// Puts a capture into the clipboard.
+pub fn copy(wayland: &mut Wayland, copied: Copied) -> Result<(), String> {
     let queue = &wayland.queue;
     let seat = wayland.seats.seats().next().ok_or("there is no seat")?;
     let manager = wayland.clipboard.as_ref();
@@ -103,8 +125,14 @@ pub fn copy(wayland: &mut Wayland, picture: File) -> Result<(), String> {
     let device = wayland
         .clipboard_device
         .get_or_insert_with(|| manager.get_data_device(&seat, queue, Clipboard));
-    let source = manager.create_data_source(queue, Copied(Arc::new(picture)));
-    source.offer(PNG.into());
+    let types: &[&str] = match copied {
+        Copied::Picture(_) => &[PNG],
+        Copied::Video(_) => &[FILES, GNOME_FILES],
+    };
+    let source = manager.create_data_source(queue, copied);
+    for kind in types {
+        source.offer((*kind).into());
+    }
     device.set_selection(Some(&source));
     Ok(())
 }
@@ -119,12 +147,36 @@ impl Dispatch2<ExtDataControlSourceV1, App> for Copied {
         _: &QueueHandle<App>,
     ) {
         match event {
-            source::Event::Send { mime_type, fd } if mime_type == PNG => {
-                app.pastes.give(self.0.clone(), fd);
+            source::Event::Send { mime_type, fd } => {
+                let line = match self {
+                    Self::Picture(file) if mime_type == PNG => {
+                        return app.pastes.give(file.clone(), fd);
+                    }
+                    Self::Video(address) if mime_type == FILES => format!("{address}\r\n"),
+                    Self::Video(address) if mime_type == GNOME_FILES => format!("copy\n{address}"),
+                    _ => return,
+                };
+                if let Err(error) = tell(&fd, &line) {
+                    log(&format!("cannot give a program the file: {error}"));
+                }
             }
             // Something else was copied.
             source::Event::Cancelled => source.destroy(),
             _ => {}
+        }
+    }
+}
+
+/// Writes a line, which always fits into an empty pipe. Never waits.
+pub fn tell(to: &OwnedFd, line: &str) -> rustix::io::Result<()> {
+    fcntl_setfl(to, fcntl_getfl(to)? | OFlags::NONBLOCK)?;
+    loop {
+        match rustix::io::write(to, line.as_bytes()) {
+            Ok(length) if length < line.len() => return Err(Errno::AGAIN),
+            // It does not want it after all.
+            Ok(_) | Err(Errno::PIPE) => return Ok(()),
+            Err(Errno::INTR) => {}
+            Err(error) => return Err(error),
         }
     }
 }

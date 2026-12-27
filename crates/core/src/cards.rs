@@ -54,6 +54,8 @@ struct Card {
     id: CardId,
     picture: Size,
     height: i32,
+    /// Of a recording, with how many seconds it has, if that is known.
+    video: Option<Option<u32>>,
     /// The monitor of the capture.
     output: String,
     /// Whether the capture is in the waiting folder. Until then nothing can be done
@@ -101,6 +103,8 @@ pub struct Place {
     pub picture: Size,
     /// Only compared, so that a card is drawn again when its picture has changed.
     revision: u32,
+    /// Of a recording, with how many seconds it has, if that is known.
+    pub video: Option<Option<u32>>,
     pub busy: Option<Busy>,
     pub rect: Rect,
 }
@@ -136,6 +140,13 @@ impl Cards {
         self.cards.insert(place, card);
     }
 
+    /// Says that a card is a recording, and how many seconds that has, if it is known.
+    pub fn set_video(&mut self, id: CardId, seconds: Option<u32>) {
+        if let Some(card) = self.find(id) {
+            card.video = Some(seconds);
+        }
+    }
+
     /// The capture is in the waiting folder, or could not be written and is lost. If
     /// there is no card any more, it was closed meanwhile.
     pub fn written(&mut self, id: CardId, result: Result<(), String>, now: u64) -> Vec<Effect> {
@@ -165,7 +176,8 @@ impl Cards {
             return Vec::new();
         };
         if action == Action::Edit {
-            let begins = card.begin(Busy::Edited);
+            // The editor is only for pictures.
+            let begins = card.video.is_none() && card.begin(Busy::Edited);
             return if begins {
                 vec![Effect::Edit(id)]
             } else {
@@ -371,6 +383,7 @@ impl Cards {
                 id: card.id,
                 picture: card.picture,
                 revision: card.revision,
+                video: card.video,
                 busy: card.busy,
                 rect,
             });
@@ -418,6 +431,21 @@ pub fn thumbnail(picture: Size, scale: u32) -> Size {
     }
 }
 
+/// The part of a monitor of that size where cards can be.
+pub fn strip(corner: Corner, monitor: Size) -> Rect {
+    let monitor = monitor.rect();
+    let width = WIDTH + 2 * EDGE;
+    let x = match corner {
+        Corner::BottomLeft | Corner::TopLeft => 0,
+        Corner::BottomRight | Corner::TopRight => monitor.width - width,
+    };
+    Rect {
+        x,
+        width,
+        ..monitor
+    }
+}
+
 /// How high the card of a picture is.
 fn height(picture: Size) -> i32 {
     let width = i64::from(picture.width).max(1);
@@ -433,6 +461,7 @@ impl Card {
             id,
             picture: size,
             height: height(size),
+            video: None,
             output,
             is_written: false,
             wanted: Vec::new(),
@@ -464,6 +493,8 @@ impl Place {
     pub fn actions(&self) -> &'static [Action] {
         if self.busy.is_some() {
             &[Action::Close]
+        } else if self.video.is_some() {
+            &[Action::Copy, Action::Save, Action::Close]
         } else {
             &[Action::Copy, Action::Save, Action::Edit, Action::Close]
         }
@@ -515,6 +546,27 @@ mod tests {
         cards.configure(settings);
         cards.add(1, SIZE, "A".into(), wanted.to_vec());
         cards
+    }
+
+    #[test]
+    fn a_recording_cannot_be_edited() {
+        let mut cards = cards(keep(), &[]);
+        cards.set_video(1, Some(5));
+        cards.written(1, Ok(()), 0);
+        let scene = cards.scene("A", &["A".into()], 900);
+        assert_eq!(scene.cards[0].video, Some(Some(5)));
+        assert!(!scene.cards[0].actions().contains(&Action::Edit));
+        assert_eq!(cards.act(1, Action::Edit, 1), []);
+        assert_eq!(cards.act(1, Action::Copy, 1), [Effect::Copy(1)]);
+    }
+
+    #[test]
+    fn cards_are_at_their_side() {
+        let x = |corner| strip(corner, SIZE).x;
+        assert_eq!(
+            (x(Corner::TopLeft), x(Corner::BottomRight)),
+            (0, 1920 - 272)
+        );
     }
 
     fn keep() -> config::Cards {
