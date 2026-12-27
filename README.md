@@ -143,12 +143,12 @@ bindsym Print exec znip screen
 ### Working with cards
 
 - Hover over a card to reveal **Copy**, **Save**, **Edit** (pencil), and **Close**.
-- Drag a card directly into another program to drop it as a PNG.
+- Drag a card directly into another program to drop it as a PNG or MP4 file.
 - Press `Escape` or right-click to cancel an active selection.
 - Run `znip clear` to close every waiting card and discard unsaved captures.
 - Pass `--copy` or `--save` to any capture command to copy or save immediately (`--save` prints the saved path to stdout).
 
-Waiting cards survive a daemon restart, but are cleared when you log out.
+Waiting cards survive a daemon restart, but are cleared when you log out, except for recordings.
 
 ### Recording
 

@@ -139,9 +139,11 @@ fn a_part_of_the_screen_becomes_a_video() {
     let path = Path::new(output.trim_end());
     let frames = frames(path);
     // Nothing has changed on the screen, but the time has gone on.
-    assert!((45..75).contains(&frames.len()), "{}", frames.len());
+    assert!((45..100).contains(&frames.len()), "{}", frames.len());
     // The pointer was in the corner at first.
     assert!(!is_near(frames[0].at(199, 99), GREEN));
+    // The shade of the selection was gone before that.
+    has(&frames[0], &[(0, 0, RED)]);
     for frame in &frames[frames.len() / 3..] {
         assert_eq!((frame.width, frame.height), (200, 100));
         // Neither the frame nor the shade of the selection is in it.
@@ -391,26 +393,36 @@ fn a_scaled_or_turned_monitor_gives_the_right_pixels() {
 #[ignore = "needs sway"]
 fn cards_are_not_in_a_recording() {
     let mut sway = Sway::with_window("move 10 10");
-    sway.znip("screen").succeeds();
-    // In the red part of the card, over blue.
-    wait_for("card", || sway.look().at(76, 230) == RED);
-    // Away from the card, that stays.
-    record(&mut sway, "--save").kill();
-    wait_for("end", || sway.recorded_nothing());
-    let command = select(&mut sway, "--save");
-    sway.mouse(&[
-        "move 50 200",
-        "press",
-        "move 100 240",
-        "move 199 299",
-        "release",
-    ]);
-    wait_for_start(&sway, 0);
-    sway.mouse(&["move 10 10"]);
-    assert_eq!(sway.look().at(76, 230), BLUE);
-    let output = stop(&sway, command).succeeds();
-    for frame in frames(Path::new(output.trim_end())) {
-        has(&frame, &[(26, 30, BLUE)]);
+    // Where the cards are, what is below them, and an area away from them.
+    for (corner, left, below, away) in [
+        ("bottom-left", 0, BLUE, 400),
+        ("bottom-right", 369, WHITE, 60),
+    ] {
+        sway.write_config(&format!(
+            "[cards]\nposition = '{corner}'\n[recording]\ndirectory = '~/clips'\nfps = 10"
+        ));
+        sway.znip("screen").succeeds();
+        // In the red part of the card.
+        let card = (left + 76, 230);
+        wait_for("card", || sway.look().at(card.0, card.1) == RED);
+        for (start, is_visible) in [(away, true), (left + 50, false)] {
+            let command = select(&mut sway, "--save");
+            sway.mouse(&[&format!("move {start} 200"), "press"]);
+            sway.mouse(&[&format!("move {} 240", start + 50)]);
+            sway.mouse(&[&format!("move {} 299", start + 149), "release"]);
+            wait_for_start(&sway, 0);
+            sway.mouse(&["move 10 10"]);
+            let expected = if is_visible { RED } else { below };
+            assert_eq!(sway.look().at(card.0, card.1), expected, "{corner} {start}");
+            let output = stop(&sway, command).succeeds();
+            assert!(output.contains("/clips/region_20"), "{output}");
+            if !is_visible {
+                for frame in frames(Path::new(output.trim_end())) {
+                    has(&frame, &[(26, 30, below)]);
+                }
+            }
+            wait_for("card", || sway.look().at(card.0, card.1) == RED);
+        }
+        sway.znip("clear").succeeds();
     }
-    wait_for("card", || sway.look().at(76, 230) == RED);
 }

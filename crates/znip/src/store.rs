@@ -136,7 +136,7 @@ impl Folder {
     /// Makes a file that another program can keep using after the card is gone. A copy,
     /// as the program may change it, except for a recording.
     pub fn lend(&self, id: CardId, number: u64, stem: &str) -> Result<PathBuf, String> {
-        let error = |error: std::io::Error| format!("cannot drag the capture: {error}");
+        let error = |error: std::io::Error| format!("cannot give away the capture: {error}");
         let video = self.video(id);
         let is_video = video.exists();
         let from = if is_video { video } else { self.picture(id) };

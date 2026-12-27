@@ -603,6 +603,7 @@ impl App {
             client: job.client,
             wanted: job.wanted,
             about,
+            is_alone: false,
         };
         self.record(order, place);
         self.next();

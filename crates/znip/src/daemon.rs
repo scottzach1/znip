@@ -520,14 +520,16 @@ impl App {
     fn copy(&mut self, card: CardId) -> Result<(), String> {
         let error = |error| format!("cannot copy the capture: {error}");
         let about = self.about.get(&card).filter(|about| about.video.is_some());
-        let copied = if let Some(about) = about {
+        if let Some(about) = about {
             let stem = store::stem(&self.config, about)?;
             let number = self.new_id();
-            Copied::video(self.folder_of(card).lend(card, number, &stem)?)
-        } else {
-            Copied::picture(File::open(self.folder.picture(card)).map_err(error)?)
-        };
-        clipboard::copy(&mut self.wayland, copied)
+            let folder = self.folder_of(card).clone();
+            let copied = Copied::video(folder.lend(card, number, &stem)?);
+            return clipboard::copy(&mut self.wayland, copied)
+                .inspect_err(|_| folder.take_back(number));
+        }
+        let picture = File::open(self.folder.picture(card)).map_err(error)?;
+        clipboard::copy(&mut self.wayland, Copied::picture(picture))
     }
 
     /// Copies a waiting capture into the user's folder.

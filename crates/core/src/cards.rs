@@ -406,6 +406,9 @@ impl Cards {
     }
 }
 
+/// How wide a bar at the side of a monitor may be.
+const BAR: i32 = 100;
+
 /// The size to scale a picture to, so that it fits into its card. Never larger than it
 /// is.
 pub fn thumbnail(picture: Size, scale: u32) -> Size {
@@ -431,10 +434,11 @@ pub fn thumbnail(picture: Size, scale: u32) -> Size {
     }
 }
 
-/// The part of a monitor of that size where cards can be.
+/// The part of a monitor of that size where cards can be. A bar may keep them away from the
+/// edge, but nothing tells how far, so there is room for one.
 pub fn strip(corner: Corner, monitor: Size) -> Rect {
     let monitor = monitor.rect();
-    let width = WIDTH + 2 * EDGE;
+    let width = WIDTH + 2 * EDGE + BAR;
     let x = match corner {
         Corner::BottomLeft | Corner::TopLeft => 0,
         Corner::BottomRight | Corner::TopRight => monitor.width - width,
@@ -565,7 +569,7 @@ mod tests {
         let x = |corner| strip(corner, SIZE).x;
         assert_eq!(
             (x(Corner::TopLeft), x(Corner::BottomRight)),
-            (0, 1920 - 272)
+            (0, 1920 - 372)
         );
     }
 

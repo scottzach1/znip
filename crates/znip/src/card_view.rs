@@ -126,7 +126,13 @@ impl CardView {
             };
             let mut scene = Scene::default();
             let is_recorded = recorded.is_some_and(|(output, part)| {
-                output == name && !cards::strip(corner, size).intersection(part).is_empty()
+                let monitor = info.logical_size.map(|(width, height)| Size {
+                    width: width.unsigned_abs(),
+                    height: height.unsigned_abs(),
+                });
+                let strip = monitor.map(|monitor| cards::strip(corner, monitor));
+                let is_away = strip.is_some_and(|strip| strip.intersection(part).is_empty());
+                output == name && !is_away
             });
             if !is_hidden && !is_recorded {
                 let height = i32::try_from(size.height).unwrap_or(i32::MAX);

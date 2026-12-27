@@ -134,7 +134,14 @@ pub fn control(seconds: u32, is_hovered: bool, scale: u32) -> Option<Pixmap> {
     red.set_color(Color::from_rgba8(255, 64, 64, 255));
     let dot = PathBuilder::from_circle(16.0, middle, 4.5)?;
     target.fill_path(&dot, &red, FillRule::Winding, zoom, None);
-    time(&mut target, &clock(seconds), width - 32.0, middle, zoom)?;
+    // In the middle between the two others, with room for ten hours.
+    time(
+        &mut target,
+        &clock(seconds),
+        (width - 8.0) / 2.0,
+        middle,
+        zoom,
+    )?;
     let stop = rounded(
         Rect::from_xywh(width - 23.0, middle - 5.0, 10.0, 10.0)?,
         2.0,
@@ -149,13 +156,13 @@ fn width(time: &str) -> f32 {
     widths.sum::<f32>() - 3.0
 }
 
-/// Writes a time in white, up to `right` and around `middle`. Its few signs are drawn like
+/// Writes a time in white, around the point `x`, `middle`. Its few signs are drawn like
 /// those of a digital clock, so that this needs no font.
-fn time(target: &mut Pixmap, time: &str, right: f32, middle: f32, zoom: Transform) -> Option<()> {
+fn time(target: &mut Pixmap, time: &str, x: f32, middle: f32, zoom: Transform) -> Option<()> {
     const HALF: f32 = 5.0;
     const WIDE: f32 = 6.0;
     let mut path = PathBuilder::new();
-    let mut x = right - width(time);
+    let mut x = x - width(time) / 2.0;
     for sign in time.chars() {
         let Some(digit) = sign.to_digit(10) else {
             for y in [middle - 2.5, middle + 2.5] {

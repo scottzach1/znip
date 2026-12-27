@@ -4,7 +4,7 @@ use crate::geometry::{Point, Rect, Size};
 
 /// The control with the time, in logical pixels.
 pub const CONTROL: Size = Size {
-    width: 96,
+    width: 116,
     height: 32,
 };
 /// Between the area and its frame, as a scaled monitor may round either into the other.

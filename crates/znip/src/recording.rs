@@ -48,6 +48,8 @@ pub struct Order {
     /// What to do once it waits.
     pub wanted: Vec<Action>,
     pub about: Waiting,
+    /// The command has ended, so it cannot tell the user anything.
+    pub is_alone: bool,
 }
 
 /// The recording under way.
@@ -119,6 +121,7 @@ impl App {
             // This one ends by itself.
             if let Some(recording) = &mut app.recording {
                 recording.watch = None;
+                recording.order.is_alone = true;
             }
             app.stop_recording();
         });
@@ -224,8 +227,10 @@ impl App {
             TimeoutAction::Drop
         });
         let alarm = alarm.map_err(|error| error.to_string())?;
-        if let Some(recording) = &mut self.recording {
-            recording.alarm = Some(alarm);
+        let recording = self.recording.as_mut();
+        // One is left if the frame came without being asked for.
+        if let Some(old) = recording.and_then(|r| r.alarm.replace(alarm)) {
+            self.handle().remove(old);
         }
         Ok(())
     }
@@ -403,6 +408,9 @@ impl App {
                     folder.remove(id);
                 }
                 if let Some(order) = order {
+                    if order.is_alone {
+                        programs::notify(&error);
+                    }
                     order.client.fail(&error);
                 }
                 return;

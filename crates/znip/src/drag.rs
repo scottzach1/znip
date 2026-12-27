@@ -86,6 +86,7 @@ impl App {
         serial: u32,
         origin: &WlSurface,
     ) -> Result<Drag, String> {
+        let folder = self.folder_of(card).clone();
         let wayland = &mut self.wayland;
         let manager = wayland.drags.as_ref();
         let manager = manager.ok_or("the compositor does not let znip drag")?;
@@ -103,10 +104,6 @@ impl App {
         let mut pool = SlotPool::new(4, &wayland.shm).map_err(|error| error.to_string())?;
 
         let kind = if about.video.is_some() { MP4 } else { PNG };
-        let folder = match &self.recordings {
-            Ok(recordings) if kind == MP4 => recordings,
-            _ => &self.folder,
-        };
         let path = folder.lend(card, number, &stem)?;
         let file = File::open(&path).map_err(|error| {
             folder.take_back(number);

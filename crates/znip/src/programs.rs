@@ -4,7 +4,7 @@
 use crate::session::Session;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -47,7 +47,10 @@ pub fn editor(capture: &Path, result: &Path, socket: &Path) -> Result<Child, Str
 /// Whether `ffmpeg` is installed.
 pub fn has_encoder() -> bool {
     let folders = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&folders).any(|folder| folder.join("ffmpeg").is_file())
+    std::env::split_paths(&folders).any(|folder| {
+        let found = folder.join("ffmpeg").metadata();
+        found.is_ok_and(|found| found.is_file() && found.mode() & 0o111 != 0)
+    })
 }
 
 /// Starts to make an H.264 video from the frames written to it, as `matroska` has them. The
