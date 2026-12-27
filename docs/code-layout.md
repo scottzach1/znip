@@ -1,63 +1,68 @@
 # Code layout
 
-**Status:** agreed in [#1](https://github.com/scottzach1/znip/issues/1). [Architecture](architecture.md) says what the parts do and why.
-This says where the code is, and what passes between the parts.
+[Architecture](architecture.md) explains how znip's components fit together and why. This document maps the files, shared types, capture pipeline, and threading model.
 
-## Files
+## Directory layout
 
 ```
-crates/core/src/          no Wayland, sockets, files, processes or clock
-  config.rs               Config, and reading it from TOML
-  name.rs                 the file name for an app id and a time
-  geometry.rs             Point, Size and Rect
-  picture.rs              Picture: from a frame, turn, crop, thumbnail
-  message.rs              Request and Reply, one line of JSON each
-  cards.rs                Cards: which exist, their states, places and buttons,
-                          and on which monitors they may be seen
-  selection.rs            Selection: from pointer events to a rectangle, and that in pixels
-  bspwm.rs                questions for zbspwm, and reading its answers
-  windows.rs              which window is at a place, or meant by a drag
-  waiting.rs              what is kept about a waiting capture, and the 500 MB
+crates/core/src/          pure logic: no Wayland, sockets, files, processes, or clock
+  config.rs               Config schema, defaults, and TOML validation
+  name.rs                 safe filename generation and file:// URI encoding
+  geometry.rs             Point, Size, and Rect primitives
+  picture.rs              Picture: pixel format conversion, transforms, crop, downscale
+  message.rs              Request and Reply IPC types (newline-delimited JSON)
+  cards.rs                Cards state machine: visibility, actions, timeouts, effects
+  selection.rs            Selection: drag state and surface-to-pixel coordinate mapping
+  bspwm.rs                zbspwm wire queries and JSON response parsers
+  windows.rs              hit-testing, drag-to-window snapping, and occlusion math
+  waiting.rs              waiting capture metadata and 500 MB room check
 
 crates/znip/src/
-  main.rs                 picks the command or the daemon
-  cli.rs                  arguments, exit codes
-  client.rs               what a command does: reaching the daemon, telling the user
-  programs.rs             starting the daemon, the editor and notify-send
-  daemon.rs               App, the event loop, and doing what the cards decide
-  jobs.rs                 the steps from a command to a card
-  editing.rs              a card while its editor is open
-  session.rs              where the files for a compositor are, and the lock
-  socket.rs               listener, reading requests, sending replies
-  wayland.rs              globals, monitors, and the traits of the toolkit
-  capture.rs              frames of monitors or a window
-  card_view.rs            the surfaces with the cards
-  select_view.rs          the surfaces for selecting and picking
-  draw.rs                 icons, buttons, rounded pictures
-  clipboard.rs            sources, and answering programs that paste
-  drag.rs                 dragging a card into another program
-  desktop.rs              asks zbspwm, on a worker
-  log.rs                  errors, limited so that they cannot fill the memory
-  store.rs                config, waiting captures and saved files
-  work.rs                 worker threads, and their way back to the event loop
+  main.rs                 CLI entry point and daemon dispatch
+  cli.rs                  argument parsing, usage text, and exit codes
+  client.rs               daemon discovery/startup, IPC exchange, user error reporting
+  programs.rs             only place allowed to spawn processes (daemon, znip-edit, notify-send)
+  daemon.rs               App state, calloop event loop, and effect execution
+  jobs.rs                 capture job state machine and queue
+  editing.rs              tracking open znip-edit sessions and applying results
+  session.rs              $XDG_RUNTIME_DIR validation, socket/log/waiting paths, and flock
+  socket.rs               Unix listener, bounded request reader, and client replies
+  wayland.rs              Wayland globals, output/seat/toplevel tracking, SCTK handlers
+  capture.rs              ext-image-copy-capture-v1 sessions and shared-memory buffers
+  card_view.rs            layer-shell card surfaces and pointer hit/drag tracking
+  select_view.rs          frozen/live selection surfaces, stretched single-pixel patches, Escape key
+  draw.rs                 tiny-skia card, button, icon, and drag-thumbnail rendering
+  clipboard.rs            ext-data-control-v1 ownership and rate-limited paste workers
+  drag.rs                 wl_data_device drag sources and drop handling
+  desktop.rs              zbspwm socket client (run on workers)
+  log.rs                  bounded, consecutive-deduplicated stderr logger (256 KiB cap)
+  store.rs                config loading, waiting folder, dragged copies, atomic saving
+  work.rs                 worker thread spawner with panic-safe completion guard
 
 crates/edit/src/
-  main.rs                 arguments and exit codes of znip-edit
-  daemon.rs               telling the daemon, and hearing when to close
-  edits.rs                Edits: from pointer and keys to a list of what was done
-  paint.rs                drawing that list, for the window and for the file
-  window.rs               the window, with egui
+  main.rs                 znip-edit arguments and exit codes
+  daemon.rs               RLIMIT_NOFILE reset, socket notification, stdin close watcher
+  edits.rs                tool state machine, coordinates, and undo stack
+  paint.rs                shared tiny-skia renderer for window preview and PNG output
+  window.rs               eframe/egui window, toolbar, input handling, and background save
+  LiberationSans-Bold.ttf bundled bold font for text annotations and UI labels
+  LiberationSans-LICENSE  SIL Open Font License 1.1
 
-crates/png/src/           PNG files, for the daemon and the editor
+crates/png/src/
+  lib.rs                  shared 8-bit RGB PNG size/read/write with 256 MiB decode limit
 
-crates/znip/tests/session/  runs znip in a headless Sway, with a stand-in for zbspwm
-crates/znip/examples/     helpers for that: a window with known colours, a mouse, and a
-                          program that pastes without end
+crates/znip/tests/session/  headless Sway integration tests with a stub zbspwm
+crates/znip/examples/       test helpers: solid-colour window, synthetic pointer, greedy paster
 
-dev/demo/                 records the animations of the README, and draws its banner
+dev/
+  check.sh                parallel check runner matching CI
+  tools.sh, tools.txt     pinned external check tools with SHA-256 verification
+  hooks/                  commit-msg and pre-commit Git hooks
+  rules/, rule-tests/     ast-grep architectural rules and test fixtures
+  demo/                   record.py (README animations) and banner.sh (banner & social image)
 ```
 
-## Types that hold it together
+## Core types
 
 ```rust
 // core::message
@@ -67,96 +72,70 @@ enum Target { Screen { output: Option<String> }, Window, Pick, Region, Select }
 struct Reply { version: String, result: Result<Done, Failure> }
 enum Failure { Failed(String), Config(String), Cancelled }   // exit codes 1, 2, 3
 
-// core::picture. Always the right way up, 3 bytes per pixel.
+// core::picture: always upright, tightly packed 3-byte RGB
 struct Picture { size: Size, rgb: Vec<u8> }
 
 // core::cards
 struct Card {
     id: CardId,
     output: String,
-    is_written: bool,       // to the waiting folder. Nothing is done with it before that
-    wanted: Vec<Action>,    // clicked or asked for, to do then
-    running: Vec<Action>,   // begun and not finished
-    is_leaving: bool,       // out of sight, and gone when nothing is left to do
+    is_written: bool,       // PNG in waiting folder; actions wait until true
+    wanted: Vec<Action>,    // requested actions queued for once written
+    running: Vec<Action>,   // currently executing actions
+    is_leaving: bool,       // hidden from view, discarded once nothing is running
     ...
 }
 enum Action { Copy, Save, Edit, Close }
 enum Effect { Copy(CardId), Save(CardId), Edit(CardId), Discard(CardId), Reply(CardId, Result<Done, Failure>), Report(String) }
 ```
 
-`Cards` takes clicks, results of workers and the time, and answers with effects and the
-next moment when a card times out. What may be deleted, and when, is decided only there,
-so that rule 3 of the [scope](scope.md#principles) can be tested without a compositor:
+`Cards` is a pure state machine: it receives user actions, worker completions, and monotonic timestamps, returning `Effect`s and the next timeout instant. All deletion decisions live here so principle 3 in [scope.md](scope.md#principles) can be verified exhaustively without a compositor:
 
-- `Discard` follows only from Close, `znip clear`, a timeout, or a Save, Copy or drag that has
-  succeeded. If one fails, the card comes back.
-- `is_leaving` is for `close_after_use`: the card is gone at once, but exists until then.
-- A card does not time out while something is still to be done with it.
-- A card whose monitor is gone shows on another one, or waits until there is one.
+- `Effect::Discard` is emitted only after **Close**, `znip clear`, a card timeout, or a successful **Copy**, **Save**, or drag when `close_after_use` is true. If an action fails, the card becomes visible again.
+- `is_leaving` hides a card immediately on `close_after_use` while keeping its backing state alive until pending work completes.
+- Cards never time out while an action, edit, or drag is in progress.
+- If a card's monitor disconnects, it moves to the first remaining monitor (or waits until one connects).
 
-## One capture
+## Capture pipeline
+
+Each capture advances through a sequence of `Step` variants:
 
 ```
- Asking      a worker asks zbspwm for the focused window or monitor, or for all windows
- Capturing   session, buffer and frame, of a monitor or a window
- Freezing    the same for every monitor at once
- Selecting   the surfaces, and what the pointer does on them
- Reading     a worker turns and crops the picture, and makes the thumbnail
+ Asking      worker queries zbspwm for focused window/monitor or all placements
+ Capturing   ext-image-copy-capture-v1 session, shm buffer, and frame for one target
+ Freezing    parallel monitor captures across all active outputs
+ Selecting   overlay surfaces waiting for pointer/keyboard choice
+ Reading     worker un-rotates, crops, and generates the card thumbnail
 ```
 
-| Target | Steps |
+| Command | Steps |
 |---|---|
-| `screen` | Capturing, Reading. With several monitors and no `--output`, Asking comes first |
-| `window` | Asking, Capturing, Reading |
-| `window --pick` | Asking, Selecting, Capturing, Reading |
-| `region` | Freezing, Selecting, Reading |
-| `select` | Asking, Freezing, Selecting, Reading. If a window is meant, Capturing comes before Reading |
+| `screen` | `Capturing` → `Reading` (preceded by `Asking` if multiple monitors exist and `--output` is omitted) |
+| `window` | `Asking` → `Capturing` → `Reading` |
+| `window --pick` | `Asking` → `Selecting` → `Capturing` → `Reading` |
+| `region` | `Freezing` → `Selecting` → `Reading` |
+| `select` | `Asking` → `Freezing` → `Selecting` → `Reading` (with `Capturing` before `Reading` when a window is chosen) |
 
-Here the job ends, and the card owns the rest: a worker makes the PNG, and the command
-gets its reply once that is in the waiting folder and, with `--copy` or `--save`, that is
-done too.
+Once `Reading` finishes, the job ends and hands ownership to `Cards`: a worker compresses and writes the PNG, and the CLI receives its reply once the write (and any requested `--copy` or `--save`) completes.
 
-Only one job runs at a time. Up to five more wait their turn, and any after that are
-refused. While the user selects, all are. No job starts while three pictures are still
-being compressed, as they need a lot of memory.
+Only one capture job runs at a time. Up to 5 additional capture requests can queue; further requests are rejected, and any capture requested during `Selecting` is rejected immediately. New jobs pause while 3 PNG writes are already in flight to bound peak raw-pixel memory.
 
-Each step is a variant of `enum Step` with the data that it needs, so that a buffer or
-surface cannot outlive its step. Every step but Selecting has five seconds. `select` asks
-for only 0.3 seconds and then goes on without windows, and once one monitor is frozen the
-others have 0.3 seconds. These all end in one function that drops the step and replies:
+Each `Step` owns its Wayland buffers and surfaces, so dropping a step automatically cleans them up. Non-interactive steps time out after 5 seconds, with shorter budgets for `select`'s initial window query (0.3 s, falling back to region-only) and for remaining outputs once the first monitor freezes (0.3 s). Timeouts, stopped capture sessions, closed selection surfaces, and worker panics all route through a single failure path that drops the step and replies to the client.
 
-- the time is up, for example because the monitor sleeps
-- a session stops, a frame fails, or a surface is closed because its monitor is gone
-- a worker fails or panics
+If the CLI disconnects mid-capture, non-interactive captures continue without replying, whereas `Selecting` cancels immediately so an orphaned full-screen overlay cannot remain stuck on screen.
 
-If the command has gone away meanwhile, the capture goes on without a reply. Only
-Selecting is cancelled then, since it covers the whole screen.
+**Declarative card visibility.** Individual steps never show or hide card surfaces manually. On every loop iteration, `CardView::refresh` checks `App::hides_cards()`, which returns `true` only during monitor `Capturing`, `Freezing`, and `Selecting`. No failure path can leave cards stuck hidden, and no timer event can reveal them mid-capture.
 
-**No step shows or hides cards itself.** After every change, the cards are drawn as they
-should be now, and the step alone says whether they may be seen: not while capturing a
-monitor, and not while selecting.
-So no failure can leave them hidden, and nothing that happens meanwhile, such as a
-timeout, can put them into the picture.
+## Threading and shutdown
 
-## Threads
+The single `calloop` event loop owns all Wayland objects. Background workers receive owned values (`Picture`, file descriptors, `Desktop` config) and return `Finished<Output>` over a `calloop` channel. Inside `crates/znip`, the only mutex is the stderr logger; shared state is limited to immutable `Arc<File>` handles for clipboard/drag readers and an atomic paste failure counter. Each task spawns a lightweight OS thread guarded by a `Drop` wrapper so a worker panic still delivers a completion event (`result: None`) to the event loop.
 
-The event loop owns everything from Wayland. Workers get owned data, such as a
-`Picture` or a file descriptor, and send back a `Finished` value through a calloop
-channel. There are no locks but the one of the log, and all they share is the open file of a
-copied capture, which nobody changes, and how many programs paste. Each piece of work has its own thread,
-because there are never more than a few. Each has a guard that sends a
-`Finished` without a result if the work panics, so that this is a failure like any other.
+On `znip quit` or compositor disconnect:
 
-`znip quit` and the end of the compositor do this:
+1. Mark the daemon ending, cancel any in-progress drag, and fail active or queued jobs (parking new non-`Quit` clients so they reconnect to a fresh daemon).
+2. Keep running the event loop until all `Task::Write` and `Task::Save` workers finish, including saves queued behind an in-flight PNG write. Active paste transfers are not waited on.
+3. Unlink the socket, release the lock file, remove the listener, drop parked clients, reply `Ok` to `znip quit`, and exit.
 
-1. Take no more requests, and end the current job and the waiting ones with a reply.
-2. Go on with the results of workers until no file is being written, including a save
-   that was waiting for its PNG. Programs that paste are not waited for.
-3. Remove the socket, let go of the lock, reply to `znip quit`, and end.
+## Error handling
 
-## Errors
-
-Functions return `Result<_, String>` with a message for the user, as in zbspwm. Nothing
-in the program needs to tell errors apart, except the three kinds in `Failure`. A lost
-compositor is the one error that ends the daemon. Trouble with a client only ends its
-connection.
+Internal functions return `Result<_, String>` carrying human-readable messages. Only the three `Failure` variants (`Failed`, `Config`, `Cancelled`) are distinguished programmatically for exit codes. Losing the Wayland compositor is the only error that terminates the daemon; client socket errors close only that client's connection.

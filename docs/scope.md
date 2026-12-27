@@ -1,44 +1,40 @@
 # Scope
 
-**Status:** agreed. The decisions behind it are at the end.
-
-## Goal
-
-Take a screenshot with a hotkey, and have it wait in the bottom left corner until
-it is copied, saved or closed, as CleanShot does on macOS. Built first for one
-user's daily setup: river with zbspwm. Success means using znip instead of grim,
-slurp and swappy for a normal work week, without missing anything.
+znip is a Wayland screenshot tool inspired by CleanShot on macOS. Every capture waits as a floating card in the corner of the screen until you copy, save, edit, drag, or close it.
 
 ## Principles
 
-1. **CleanShot is the reference** for how the cards feel.
-2. **Quick from a hotkey.** Every feature is a command. Nothing needs a menu.
-3. **Never lose a capture.** znip deletes an unsaved one only when the user closes
-   it, clears it or sets a timeout.
-4. **Use what exists.** If the compositor or a small standard tool does a job,
-   znip does not.
+1. **CleanShot-style cards.** Captures appear out of the way in a screen corner and stay ready until you act on them.
+2. **Hotkey-first.** Every action is a CLI subcommand; nothing requires menus or a settings dialog.
+3. **Never lose a capture.** Unsaved captures are deleted only when you close them, run `znip clear`, configure a timeout, or complete an action with `close_after_use` enabled.
+4. **Stay focused.** Tasks handled well by the compositor or standard tools (hotkeys, clipboard history, full image editing) stay outside znip.
 
 ## Commands
 
 ```
-znip screen [--output NAME]    the focused monitor, or the one named
-znip window [--pick]           the focused window, or the one clicked
-znip region                    a part of the screen, selected on a frozen picture
-znip select                    the window you click, or the part you drag over
-znip clear                     close every card, unsaved ones too
-znip quit                      end the background process, for example after an update
-znip daemon                    the background process, which captures start
+znip screen [--output NAME]    capture the focused monitor, or the named output
+znip window [--pick]           capture the focused window, or click a window to capture
+znip region                    select and capture a region on a frozen screen
+znip select                    click a window or drag a region on a frozen screen
+znip clear                     close every waiting card, discarding unsaved captures
+znip quit                      stop the background daemon (for example after updating)
+znip daemon                    run the background daemon directly (started automatically by captures)
+znip --help | -h               print usage
+znip --version                 print version
 ```
 
-`screen`, `window`, `region` and `select` also take `--copy` and `--save`, to do that at once.
+`screen`, `window`, `region`, and `select` also accept `--copy` and `--save` to act immediately. When a capture is saved by a command (`--save` or `after_capture.save = true`), its path is printed to stdout.
 
-Exit codes: 0 done, 1 failed, 2 wrong usage or config, 3 cancelled by the user.
+### Exit codes
 
-## Config
+- `0` — succeeded
+- `1` — runtime failure
+- `2` — invalid arguments or configuration error
+- `3` — cancelled by the user
 
-`~/.config/znip/config.toml`. Every setting is optional, and an unknown one is an
-error. It is read again for each capture, and then counts for the open cards too. A
-mistake in it makes that command fail and leaves the cards as they are.
+## Configuration
+
+znip reads `$XDG_CONFIG_HOME/znip/config.toml` if `$XDG_CONFIG_HOME` is an absolute path, otherwise `~/.config/znip/config.toml`. The file is optional, every key is optional, and unknown keys are rejected. Configuration is re-read on every capture and applied to open cards as well; a syntax or validation error fails that command without disturbing existing cards.
 
 ```toml
 [save]
@@ -56,69 +52,48 @@ timeout = 0               # seconds until a card closes, 0 for never
 close_after_use = true    # after Copy, Save, or dropping it on a program
 ```
 
-## In scope
+Validation rules:
 
-| Area | What | Milestone |
-|---|---|---|
-| Capture | The focused monitor, and the focused window even if something covers it | M1 |
-| Saving | Folder and file name from the config | M1 |
-| Cards | Stacked in a corner, with Copy, Save and Close | M2 |
-| Clipboard | Pasting works after the card is gone | M2 |
-| Restart | Unsaved captures survive a restart or crash of znip, but not a logout | M2 |
-| Region | Select on a frozen screen | M3 |
-| Picking | Click a window to capture it | M3 |
-| Monitors | Several, at different and fractional scales | M3 |
-| Editing | Crop, arrows, boxes, text, numbers and hiding, in a window that the card opens | M4 |
-| Dragging | Drag a card into a program | M4 |
-| Compositors | Sway and Hyprland | M4 |
+- `save.directory` must start with `/`, `~/`, or be `~`.
+- `save.filename` must be 1–200 bytes, cannot contain `/`, and must be a valid `strftime` format string.
+- `cards.max_visible` must be between `1` and `20`.
+
+## What znip does
+
+- **Capture:** full monitors, focused windows (even when occluded by another window), click-to-pick windows, regions on a frozen screen, and combined click-or-drag selection (`select`) with window edge snapping.
+- **Multi-monitor and scaling:** supports multiple outputs, mixed and fractional scale factors, and rotated displays.
+- **Cards:** stacked in any screen corner with hover buttons for Copy, Save, Edit, and Close.
+- **Clipboard:** serves `image/png` via `ext-data-control-v1` so pasting continues to work after a card closes.
+- **Drag and drop:** drags a card directly into other programs as a file URI or raw PNG.
+- **Editing:** launches `znip-edit` for cropping, arrows, boxes, outlined text, and solid-black redaction.
+- **Persistence:** waiting captures survive a daemon restart or crash (cleared on logout).
+
+Window capture and window picking currently require [zbspwm](https://github.com/scottzach1/zbspwm) on [river](https://codeberg.org/river/river). Support for querying windows on Sway or Hyprland does not exist yet and may be added later.
 
 ## Out of scope
 
-| Not doing | Instead |
+| Not planned | Alternative |
 |---|---|
-| Changing an edit after Done, layers, freehand drawing, blurring | Open a saved file in GIMP |
-| Recording, scrolling capture, reading text, uploading | Not planned |
-| Handling hotkeys | `sxhkdrc`, or whatever starts commands |
-| A settings window or tray icon | The config file |
-| A history of captures | The folder they are saved in |
-| Clipboard history | cliphist |
-| A region across two monitors | Capture each |
-| GNOME | It has neither the capture nor the overlay protocols |
-| KDE | It needs its own capture code. KDE declined the shared protocol for that |
-| X11 | flameshot |
-| Packaging | Not for now |
+| Re-editable layers after Done, freehand drawing, blur tools | Open the saved PNG in GIMP or another editor |
+| Video recording, scrolling capture, OCR, image uploading | Dedicated tools |
+| Global hotkey handling | `sxhkdrc` or your compositor's keybindings |
+| Settings GUI or system tray icon | `config.toml` |
+| Built-in screenshot library/history | Your screenshots folder |
+| Clipboard history | `cliphist` or another clipboard manager |
+| Spanning a single region across two monitors | Capture each monitor separately |
+| GNOME | Lacks the required capture and layer-shell protocols |
+| KDE | Requires KDE-specific capture APIs rather than the shared protocol |
+| X11 | `flameshot` or similar X11 tools |
 
 ## Known limits
 
-- `--pick` and `select` ask for the windows once. If they move, open or close meanwhile, cancel and
-  pick again.
-- A window has no transparency, so rounded corners and see-through parts are on black.
-  wlroots 0.20 draws every captured window on an opaque background.
-- On a monitor with a scale, wlroots 0.20 captures a window at scale 1, so with fewer
-  pixels than on screen. Regions and monitors have all of theirs. With `select`, that is
-  the difference between a region and a drag that turns blue.
-- A region or monitor shows what is on screen, without the pointer.
-- A window that is clicked with `select` is captured then, so it can look different from
-  the frozen screen.
-- With a scale such as 1.25, cards are drawn at the next whole one and the compositor
-  makes them smaller, so they are slightly soft. The same goes for cards from before a monitor with
-  a larger scale was plugged in. Captures are not affected.
-- `znip window` captures only the window itself. Menus that are open may be missing.
-- Without a window manager that znip can ask, `window` fails and `screen` needs
-  `--output`, unless there is only one monitor.
-- Programs in a sandbox such as Flatpak may not be able to read a dragged file. If they
-  take pictures, that still works.
-- Chrome gets nothing from a drag if it runs under XWayland. As a Wayland program it does,
-  and so does Firefox either way.
-
-## Decisions
-
-Agreed on 2026-12-27 in [#1](https://github.com/scottzach1/znip/issues/1).
-
-1. **Compositors:** river first, then Sway and Hyprland. No GNOME or KDE.
-2. **`znip window` takes the focused window,** because that is the quickest from a
-   hotkey. `--pick` is for clicking on one.
-3. **Captures wait** until the user acts. Copying or saving at once is a setting.
-4. **A card closes after Copy or Save,** which a setting changes.
-5. **Dragging waits until M4.** It is a big part of CleanShot, so it can move to M2.
-6. **Audience:** personal for now, as for zbspwm.
+- `window --pick` and `select` query window positions once at the start. If windows move, open, or close during selection, cancel and retry.
+- Captured windows have no alpha transparency: wlroots 0.20 renders every captured window onto an opaque black background, so rounded corners and translucent areas appear on black.
+- On scaled monitors, wlroots 0.20 captures individual windows at scale 1 (lower pixel resolution than on screen). Monitor and region captures keep full physical resolution. In `znip select`, this is the difference between dragging a plain region and snapping to a window (blue outline).
+- Monitor and region captures reflect what is on screen without the mouse cursor.
+- Clicking a window in `znip select` captures that window live after the click, so its contents may differ slightly from the frozen preview.
+- On fractional scales (such as 1.25), cards are rendered at the next integer scale and downscaled by the compositor, making them slightly soft. Cards captured before plugging in a higher-scale monitor are similarly soft. Actual captured PNGs are unaffected.
+- `znip window` captures only the toplevel window surface; open popups or menus may not be included.
+- Without a supported window manager (`zbspwm`), `znip window` fails and `znip screen` requires `--output` whenever more than one monitor is connected.
+- Sandboxed applications (such as Flatpak) may not be able to open a dragged file URI from `$XDG_RUNTIME_DIR`. Applications that accept `image/png` drops still receive the image directly.
+- Chrome running under XWayland ignores dragged cards. Native Wayland Chrome and Firefox (under Wayland or XWayland) work.

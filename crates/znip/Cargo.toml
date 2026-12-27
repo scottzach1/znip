@@ -1,6 +1,6 @@
 [package]
 name = "znip"
-description = "Screenshots for Wayland that wait in the corner of the screen"
+description = "Wayland screenshots that wait in the corner"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

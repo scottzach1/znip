@@ -1,101 +1,143 @@
 <h1 align="center">
-  <img src="docs/media/banner.webp" alt="znip: screenshots for Wayland that wait in the corner">
+  <img src="docs/media/banner.webp" alt="znip: Wayland screenshots that wait in the corner">
 </h1>
 
-Take a screenshot with a hotkey, and it waits as a card in the corner of your screen.
-Drag it into a chat, copy it, draw on it, or save it, whenever you are ready. Like
-CleanShot on macOS, but for Wayland, and written in Rust.
+<p align="center">
+  <a href="https://github.com/scottzach1/znip/actions/workflows/checks.yml"><img src="https://github.com/scottzach1/znip/actions/workflows/checks.yml/badge.svg?branch=main" alt="Checks"></a>
+  <a href="https://github.com/scottzach1/znip/actions/workflows/tests.yml"><img src="https://github.com/scottzach1/znip/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/scottzach1/znip/releases"><img src="https://img.shields.io/github/v/release/scottzach1/znip" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/scottzach1/znip" alt="Licence"></a>
+</p>
 
-<img src="docs/media/drag.webp" width="720" alt="A chart in a report is selected with crosshairs. It appears as a card in the bottom left corner, is dragged into a chat window next to the report, and arrives there as a picture.">
+znip is a Wayland screenshot tool written in Rust, inspired by CleanShot on macOS. Trigger a capture from a hotkey and it appears as a floating card in the corner of your screen, where you can drag it into an app, copy it, annotate it, or save it when you are ready.
 
-## What it does
+It is built for keyboard-driven tiling Wayland setups, specifically [river](https://codeberg.org/river/river) with [zbspwm](https://github.com/scottzach1/zbspwm), with screen and region capture also working on Sway.
 
-**Click a window, or drag over a part of the screen.** One hotkey does both. Captures
-stack up in the corner, and stay until you copy, save or close them.
+<img src="docs/media/drag.webp" width="720" alt="A chart in a report is selected with crosshairs. It appears as a card in the bottom-left corner, is dragged into a chat window next to the report, and arrives there as an image.">
 
-<img src="docs/media/copy.webp" width="720" alt="Two windows are clicked one after the other, and wait as two cards on top of each other. The copy button of one card is clicked, and the picture is pasted into a chat.">
+## Features
 
-**Point, write, and hide what others should not see.** The pencil on a card opens a small
-editor, and Done puts the result back into the card.
+**One shortcut for windows and regions.** `znip select` freezes the screen so you can click any window or drag out a region. Dragging closely around a window snaps to it automatically. Captures stack in the corner until you act on them or close them.
 
-<img src="docs/media/edit.webp" width="720" alt="The pencil on a card opens the editor. An arrow is drawn to the highest bar of a chart, the words best week are written next to it, and two email addresses are covered in black. The card then shows the result.">
+<img src="docs/media/copy.webp" width="720" alt="Two windows are clicked one after the other and stack as cards in the corner. Clicking Copy on one card puts the screenshot on the clipboard, and it is pasted into a chat window.">
 
-## Status
+**Quick markup and redaction.** Click the pencil icon on a card to open `znip-edit`, a separate lightweight editor for cropping, drawing arrows and boxes, adding outlined text, and blacking out sensitive details. Clicking **Done** updates the card in place.
 
-Works, and has just come into daily use, on one machine. Several monitors, scales and
-turned monitors are tested automatically, but not yet on real ones.
+<img src="docs/media/edit.webp" width="720" alt="Clicking the pencil icon on a card opens the editor. An arrow is drawn pointing to the highest bar of a chart, the words best week are typed beside it, and two email addresses are covered with solid black boxes. Clicking Done updates the card.">
 
-It is made for [river](https://codeberg.org/river/river) with the window manager
-[zbspwm](https://github.com/scottzach1/zbspwm). What works depends on yours:
+**Drag and drop.** Drag a card straight into a chat client, file manager, or terminal. The target receives a PNG file (or image data) and the card closes once the drop finishes.
 
-| | Screen, or a part of it | Windows |
+**Safe persistence.** Waiting captures live in `$XDG_RUNTIME_DIR` and come back if the background daemon restarts, though they are cleared on logout.
+
+## Status and known limits
+
+znip is in daily use on one machine. Multi-monitor layouts, mixed and fractional scales, and rotated displays are tested automatically in headless Sway, but have not yet been tested on physical multi-monitor hardware.
+
+| Compositor | Screen and region capture | Window capture |
 |---|---|---|
-| river with zbspwm | Yes | Yes |
-| Sway | Yes, and tested automatically. With several monitors, `znip screen` needs `--output` | Not yet |
-| Others with `ext-image-copy-capture-v1` and `wlr-layer-shell`, such as Hyprland | Should, but not tried | Not yet |
+| [river](https://codeberg.org/river/river) 0.5.2+ with [zbspwm](https://github.com/scottzach1/zbspwm) | Yes | Yes |
+| Sway (tested on 1.12) | Yes (`znip screen` needs `--output` with multiple monitors) | Not yet |
+| Other compositors with `ext-image-copy-capture-v1` and `wlr-layer-shell` (e.g. Hyprland) | Expected to work, untested | Not yet |
 | GNOME, KDE | No | No |
 
-## Installing it
+Key limitations:
 
-You need Rust, a compositor from above (river 0.5.2 or later, with a current zbspwm), and
-`notify-send` with a notification daemon to see errors from a hotkey.
+- Window capture requires a supported window manager (`zbspwm`). Without one, `znip window` fails and `znip screen` requires `--output` when more than one monitor is connected.
+- Under wlroots 0.20, captured windows are rendered onto an opaque black background (no transparent corners) and captured at scale 1 even on HiDPI monitors. Regions and full-screen captures keep full native resolution.
+- Chrome running under XWayland ignores dragged cards (Wayland Chrome and Firefox under either backend work). Sandboxed apps such as Flatpak may block dragged file URIs, though apps accepting raw PNG drops still work.
+
+See [docs/scope.md](docs/scope.md#known-limits) for the full list of known limits.
+
+## Requirements
+
+- **Rust toolchain** via `rustup` (automatically selects the channel in `rust-toolchain.toml`, currently `stable`)
+- **C toolchain** for linking (for example `base-devel` on Arch Linux)
+- **A supported Wayland compositor**: river 0.5.2+ with a current [zbspwm](https://github.com/scottzach1/zbspwm) for full support, or Sway / another compositor implementing `ext-image-copy-capture-v1` and `wlr-layer-shell` for screen and region capture
+- **OpenGL** for the `znip-edit` editor window
+- **`notify-send`** and a notification daemon (optional, needed to show error notifications when `znip` is invoked from a hotkey)
+
+## Installation
+
+Make sure `~/.local/bin` is in your `PATH`, then clone and install both binaries:
 
 ```sh
-git clone https://github.com/scottzach1/znip && cd znip
+git clone https://github.com/scottzach1/znip
+cd znip
 cargo build --release --locked
 install -Dt ~/.local/bin target/release/znip target/release/znip-edit
 ```
 
-After an update, run `znip quit`, so that the next capture starts the new version.
-Waiting cards come back, but a copied picture is gone unless a clipboard manager has it.
+### Updating
 
-## Using it
-
-Bind the commands to hotkeys. With zbspwm that is in your `sxhkdrc`, which it reads from
-`~/.config/sxhkd/` unless you chose another with `--sxhkdrc`. For example:
+Pull the latest changes, rebuild, reinstall, and stop the running daemon so the next capture starts the new version:
 
 ```sh
-# Click a window, or drag over a part of the screen. Going nearly around a window
-# snaps to it
+git pull
+cargo build --release --locked
+install -Dt ~/.local/bin target/release/znip target/release/znip-edit
+znip quit
+```
+
+Waiting cards return automatically when the new daemon starts. Any screenshot currently held in the clipboard is lost unless a clipboard manager (such as `cliphist`) has saved it.
+
+### Uninstalling
+
+```sh
+znip quit
+rm -f ~/.local/bin/znip ~/.local/bin/znip-edit
+```
+
+Optionally remove `~/.config/znip` and your hotkey bindings. Saved screenshots are not touched.
+
+## Usage
+
+Bind `znip` commands to hotkeys in your compositor or hotkey daemon. With `zbspwm`, add bindings to your `sxhkdrc` (read from `~/.config/sxhkd/` unless overridden with `--sxhkdrc`):
+
+```sh
+# Click a window or drag a region; dragging near a window's edges snaps to it
 super + shift + s
 	znip select
 
-# The focused window, or with ctrl the one you click
+# Focused window, or hold ctrl to click a window
 super + {_,ctrl + }Print
 	znip window {_,--pick}
 
-# The whole monitor
+# Focused monitor
 Print
 	znip screen
 ```
 
-Then run `bspc wm -r`, which makes zbspwm read it again.
+Reload `zbspwm` with `bspc wm -r` to apply the changes.
 
-Each capture waits as a card in the bottom left corner. Point at it to copy, save, edit
-or close it. A capture that you neither copied nor saved comes back after a restart of
-znip, but not after a logout. `znip clear` closes every card and discards the unsaved
-ones. Escape or the right mouse button cancels a selection.
+### Working with cards
 
-Or drag the card into another program, such as a chat, a file manager or a terminal. It
-gets a PNG file, and the card closes once that has worked.
+- Hover over a card to reveal **Copy**, **Save**, **Edit** (pencil), and **Close**.
+- Drag a card directly into another program to drop it as a PNG.
+- Press `Escape` or right-click to cancel an active selection.
+- Run `znip clear` to close every waiting card and discard unsaved captures.
+- Pass `--copy` or `--save` to any capture command to copy or save immediately (`--save` prints the saved path to stdout).
 
-The pencil opens a window to draw arrows and boxes, write, number steps, crop, and hide what
-others should not see. Done puts the result into the card. Each click with Number places the
-next one in a circle. Click one again to count it up, or scroll to change it either way. The
-keys are `c`, `a`, `b`, `t`, `n` and `h` for the tools, `1` to `4` for the colours, Ctrl+Z and Ctrl+Enter. To let the window
-float, add this to your `bspwmrc`:
+Waiting cards survive a daemon restart, but are cleared when you log out.
+
+### Editing a capture
+
+Click the pencil icon on any card to open `znip-edit`:
+
+- **Tools:** `c` Crop, `a` Arrow, `b` Box, `t` Text, `h` Hide (solid black redaction)
+- **Colours:** `1`–`4`
+- **Actions:** `Ctrl+Z` Undo, `Ctrl+Enter` Done, `Escape` Cancel current stroke (or close if there are no edits)
+
+To float and center the editor window in `zbspwm`, add this rule to your `bspwmrc`:
 
 ```sh
 bspc rule -a znip-edit state=floating center=on
 ```
 
-With `--copy` or `--save` a capture is copied or saved at once, without a click. [docs/scope.md](docs/scope.md)
-has every command.
+See [docs/scope.md](docs/scope.md#commands) for every command and exit code.
 
 ## Settings
 
-They are in `~/.config/znip/config.toml`, or in `$XDG_CONFIG_HOME/znip/` if you have set
-that. You make the file yourself. Without it, or for what it leaves out, these count:
+Create `~/.config/znip/config.toml` (or `$XDG_CONFIG_HOME/znip/config.toml` if set). Every field is optional; unknown keys are rejected. Without a config file, these defaults apply:
 
 ```toml
 [save]
@@ -113,13 +155,23 @@ timeout = 0               # seconds until a card closes, 0 for never
 close_after_use = true    # after Copy, Save, or dropping it on a program
 ```
 
-A change counts from the next capture on. The folder is made when it is first needed.
+Changes take effect on the next capture and update open cards as well. The save directory is created automatically when needed.
 
-## How it works
+## Documentation
 
-See [docs/architecture.md](docs/architecture.md), [docs/code-layout.md](docs/code-layout.md)
-and [docs/security.md](docs/security.md).
+- [docs/scope.md](docs/scope.md) — commands, exit codes, configuration, scope, and known limits
+- [docs/architecture.md](docs/architecture.md) — Wayland protocols, daemon lifecycle, clipboard, dragging, and editor design
+- [docs/code-layout.md](docs/code-layout.md) — crate structure, core types, capture pipeline, and threading
+- [docs/security.md](docs/security.md) — threat model, privacy caveats, and automated security checks
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports, building, tests, and pull requests.
+
+To report a security issue privately, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-BSD-2-Clause. See [LICENSE](LICENSE).
+znip is licensed under BSD-2-Clause; see [LICENSE](LICENSE).
+
+`znip-edit` embeds Liberation Sans Bold under the SIL Open Font License 1.1; see [crates/edit/src/LiberationSans-LICENSE](crates/edit/src/LiberationSans-LICENSE).

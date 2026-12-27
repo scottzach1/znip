@@ -284,7 +284,7 @@ def drag(desktop):
 
 
 def edit(desktop):
-    """Point at something, write, and hide an address."""
+    """Point at something, write, number, and hide addresses."""
     desktop.open("report")
     desktop.open("chat")
     desktop.go(900, 330, 0.1)
@@ -301,11 +301,9 @@ def edit(desktop):
     desktop.click()
     time.sleep(2)
     desktop.stay(0.6)
-    # Its buttons are at y 96, and the picture starts at (292, 140).
-    desktop.go(373, 96)
-    desktop.click()
+    # Its buttons are at y 96. The arrow is chosen already.
     desktop.drag((608, 180), (698, 220))
-    desktop.go(480, 96, 0.6)
+    desktop.go(468, 96, 0.6)
     desktop.click()
     desktop.go(478, 172, 0.5)
     desktop.click()
@@ -313,11 +311,17 @@ def edit(desktop):
         desktop.do(f"key {key}")
         desktop.stay(0.12)
     desktop.stay(0.3)
-    desktop.go(533, 96, 0.6)
+    desktop.go(532, 96, 0.6)
+    desktop.click()
+    for month in [378, 572, 769]:
+        desktop.go(month, 285, 0.5)
+        desktop.click()
+    desktop.stay(0.3)
+    desktop.go(597, 96, 0.6)
     desktop.click()
     desktop.drag((728, 496), (880, 562))
     desktop.stay(0.4)
-    desktop.go(965, 96, 0.8)
+    desktop.go(977, 96, 0.8)
     desktop.stay(0.2)
     desktop.click()
     desktop.stay(0.8)
