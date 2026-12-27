@@ -7,23 +7,30 @@
   <a href="https://github.com/scottzach1/znip/actions/workflows/tests.yml"><img src="https://github.com/scottzach1/znip/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
   <a href="https://github.com/scottzach1/znip/releases"><img src="https://img.shields.io/github/v/release/scottzach1/znip" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/scottzach1/znip" alt="Licence"></a>
+  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-stable-orange" alt="Rust, stable"></a>
 </p>
 
 znip is a Wayland screenshot tool written in Rust, inspired by CleanShot on macOS. Trigger a capture from a hotkey and it appears as a floating card in the corner of your screen, where you can drag it into an app, copy it, annotate it, or save it when you are ready.
 
 It is built for keyboard-driven tiling Wayland setups, specifically [river](https://codeberg.org/river/river) with [zbspwm](https://github.com/scottzach1/zbspwm), with screen and region capture also working on Sway.
 
-<img src="docs/media/drag.webp" width="720" alt="A chart in a report is selected with crosshairs. It appears as a card in the bottom-left corner, is dragged into a chat window next to the report, and arrives there as an image.">
+<p align="center">
+  <img src="docs/media/drag.webp" width="720" alt="A chart in a report is selected with crosshairs. It appears as a card in the bottom-left corner, is dragged into a chat window next to the report, and arrives there as an image.">
+</p>
 
-## Features
+## What it does
 
 **One shortcut for windows and regions.** `znip select` freezes the screen so you can click any window or drag out a region. Dragging closely around a window snaps to it automatically. Captures stack in the corner until you act on them or close them.
 
-<img src="docs/media/copy.webp" width="720" alt="Two windows are clicked one after the other and stack as cards in the corner. Clicking Copy on one card puts the screenshot on the clipboard, and it is pasted into a chat window.">
+<p align="center">
+  <img src="docs/media/copy.webp" width="720" alt="Two windows are clicked one after the other and stack as cards in the corner. Clicking Copy on one card puts the screenshot on the clipboard, and it is pasted into a chat window.">
+</p>
 
 **Quick markup and redaction.** Click the pencil icon on a card to open `znip-edit`, a separate lightweight editor for cropping, drawing arrows and boxes, adding outlined text, numbering steps, and blacking out sensitive details. Clicking **Done** updates the card in place.
 
-<img src="docs/media/edit.webp" width="720" alt="Clicking the pencil icon on a card opens the editor. An arrow is drawn pointing to the highest bar of a chart, the words best week are typed beside it, the numbers 1 to 3 are placed in circles on the chart, and two email addresses are covered with a solid black box. Clicking Done updates the card.">
+<p align="center">
+  <img src="docs/media/edit.webp" width="720" alt="Clicking the pencil icon on a card opens the editor. An arrow is drawn pointing to the highest bar of a chart, the words best week are typed beside it, the numbers 1 to 3 are placed in circles on the chart, and two email addresses are covered with a solid black box. Clicking Done updates the card.">
+</p>
 
 **Drag and drop.** Drag a card straight into a chat client, file manager, or terminal. The target receives a PNG file (or image data) and the card closes once the drop finishes.
 
@@ -56,7 +63,7 @@ See [docs/scope.md](docs/scope.md#known-limits) for the full list of known limit
 - **OpenGL** for the `znip-edit` editor window
 - **`notify-send`** and a notification daemon (optional, needed to show error notifications when `znip` is invoked from a hotkey)
 
-## Installation
+## Installing
 
 Make sure `~/.local/bin` is in your `PATH`, then clone and install both binaries:
 
@@ -90,7 +97,7 @@ rm -f ~/.local/bin/znip ~/.local/bin/znip-edit
 
 Optionally remove `~/.config/znip`, your hotkey bindings, and `~/.cache/znip-tools` if you ran the development checks. Saved screenshots are not touched.
 
-## Usage
+## Using it
 
 Bind `znip` commands to hotkeys in your compositor or hotkey daemon. With `zbspwm`, add bindings to your `sxhkdrc` (read from `~/.config/sxhkd/` unless overridden with `--sxhkdrc`):
 
@@ -144,7 +151,7 @@ bspc rule -a znip-edit state=floating center=on
 
 See [docs/scope.md](docs/scope.md#commands) for every command and exit code.
 
-## Settings
+### Settings
 
 Create `~/.config/znip/config.toml` (or `$XDG_CONFIG_HOME/znip/config.toml` if set). Every field is optional; unknown keys are rejected. Without a config file, these defaults apply:
 
@@ -173,7 +180,7 @@ Changes take effect on the next capture and update open cards as well. The save 
 - [docs/code-layout.md](docs/code-layout.md) — crate structure, core types, capture pipeline, and threading
 - [docs/security.md](docs/security.md) — threat model, privacy caveats, and automated security checks
 
-## Contributing and security
+## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports, building, tests, and pull requests.
 
