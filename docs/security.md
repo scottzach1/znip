@@ -25,6 +25,9 @@ znip uses no network.
 
 - Close and `znip clear` delete the file. If the capture was copied, it stays in the
   clipboard until something else is copied.
+- A program that a card was dropped on gets a copy of the file, which stays after the card
+  is closed, as the program may only read it later. At most the last ten are kept, in the folder of
+  the waiting captures, until `znip clear` or the end of the session.
 - The cards are small pictures of the captures, on top of everything. Whoever sees the
   screen sees them, also when it is shared or captured by another program.
 - Without `cards.timeout` a waiting capture stays until it is closed or you log out. It is in

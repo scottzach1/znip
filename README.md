@@ -50,6 +50,9 @@ or close it. A capture that you neither copied nor saved comes back after a rest
 znip, but not after a logout. `znip clear` closes every card and discards the unsaved
 ones. Escape or the right mouse button cancels a selection.
 
+Or drag the card into another program, such as a chat, a file manager or a terminal. It
+gets a PNG file, and the card closes once that has worked.
+
 The pencil opens a window to crop, draw arrows and boxes, write, and hide what others
 should not see. Done puts the result into the card. Its keys are `c`, `a`, `b`, `t` and `h`
 for the tools, `1` to `4` for the colours, Ctrl+Z and Ctrl+Enter. To let the window

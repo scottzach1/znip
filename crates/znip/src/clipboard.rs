@@ -29,7 +29,7 @@ use wayland_protocols::ext::data_control::v1::client::ext_data_control_source_v1
     self as source, ExtDataControlSourceV1,
 };
 
-const PNG: &str = "image/png";
+pub const PNG: &str = "image/png";
 /// How many seconds a program may stop reading before it gets no more.
 const PATIENCE: i64 = 5;
 /// How long it may take altogether.
@@ -69,6 +69,24 @@ impl Pastes {
         self.begun += 1;
         Some(self.running.clone())
     }
+
+    /// Writes a picture to a program that pastes, or that a card was dropped on.
+    pub fn give(&mut self, picture: Arc<File>, to: OwnedFd) {
+        let Some(counted) = self.begin(Instant::now()) else {
+            return;
+        };
+        // Not one of the daemon's tasks, since quitting does not wait for it.
+        let thread = std::thread::Builder::new().spawn(move || {
+            if let Err(error) = send(&picture, &to, PATIENCE, LIMIT)
+                && counted.fetch_add(1, Ordering::Relaxed) < MAX_FAILURES
+            {
+                log(&format!("cannot give a program the picture: {error}"));
+            }
+        });
+        if let Err(error) = thread {
+            log(&format!("cannot start a worker: {error}"));
+        }
+    }
 }
 
 /// A picture that was copied. The open file keeps it after its card and even its name
@@ -102,21 +120,7 @@ impl Dispatch2<ExtDataControlSourceV1, App> for Copied {
     ) {
         match event {
             source::Event::Send { mime_type, fd } if mime_type == PNG => {
-                let Some(counted) = app.wayland.pastes.begin(Instant::now()) else {
-                    return;
-                };
-                let picture = self.0.clone();
-                // Not one of the daemon's tasks, since quitting does not wait for it.
-                let thread = std::thread::Builder::new().spawn(move || {
-                    if let Err(error) = send(&picture, &fd, PATIENCE, LIMIT)
-                        && counted.fetch_add(1, Ordering::Relaxed) < MAX_FAILURES
-                    {
-                        log(&format!("cannot paste into a program: {error}"));
-                    }
-                });
-                if let Err(error) = thread {
-                    log(&format!("cannot start a worker: {error}"));
-                }
+                app.wayland.pastes.give(self.0.clone(), fd);
             }
             // Something else was copied.
             source::Event::Cancelled => source.destroy(),

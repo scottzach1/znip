@@ -259,12 +259,30 @@ impl Sway {
 
     /// Opens a window with four colours and waits until it is there.
     pub fn open(&mut self, app_id: &str) {
+        self.open_for(app_id, None);
+    }
+
+    /// Opens a window that takes what is dropped on it as this type.
+    pub fn open_target(&mut self, app_id: &str, kind: &str) {
+        self.open_for(app_id, Some(kind));
+    }
+
+    /// What was dropped on the newest window that takes something.
+    pub fn dropped(&self) -> Option<Vec<u8>> {
+        let bytes = fs::read(self.dir.join("dropped")).ok()?;
+        fs::remove_file(self.dir.join("dropped")).unwrap();
+        Some(bytes)
+    }
+
+    fn open_for(&mut self, app_id: &str, kind: Option<&str>) {
         // A new file, as earlier windows still write into theirs.
         let size = self.dir.join("size");
         let _ = fs::remove_file(&size);
         let window = self
             .helper("window")
             .arg(app_id)
+            .arg(self.dir.join("dropped"))
+            .args(kind)
             .stdout(fs::File::create(size).unwrap())
             .stderr(fs::File::create(self.dir.join("clicks")).unwrap())
             .spawn();
@@ -277,10 +295,17 @@ impl Sway {
         self.wait_for_size(&rect["width"], &rect["height"]);
     }
 
-    /// How often the mouse did this to the newest window: `enter` or `click`.
+    /// How often the mouse did this to the newest window: `enter`, `click` or `dragged`.
     pub fn count(&self, what: &str) -> usize {
         let events = fs::read_to_string(self.dir.join("clicks")).unwrap();
         events.lines().filter(|line| *line == what).count()
+    }
+
+    /// Lets the newest window hang, or go on.
+    pub fn signal_window(&self, signal: &str) {
+        let id = self.windows.last().unwrap().id().to_string();
+        let done = Command::new("kill").args([signal, &id]).status();
+        assert!(done.unwrap().success());
     }
 
     pub fn close_windows(&mut self) {

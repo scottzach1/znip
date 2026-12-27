@@ -14,6 +14,7 @@ use smithay_client_toolkit::shell::wlr_layer::{
 };
 use smithay_client_toolkit::shm::slot::SlotPool;
 use std::collections::HashMap;
+use tiny_skia::Pixmap;
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::protocol::wl_shm;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -25,6 +26,8 @@ use znip_core::picture::Picture;
 /// After closing a card another one takes its place. A click that follows at once was
 /// meant for the first.
 const QUIET: u64 = 400;
+/// How far the pointer moves before it drags a card. Less is a click.
+const DRAG: i32 = 8;
 
 #[derive(Default)]
 pub struct CardView {
@@ -58,7 +61,27 @@ struct Pointer {
     /// Not the layer surface, which would keep it on the screen.
     surface: WlSurface,
     at: Point,
-    pressed: Option<(CardId, Action)>,
+    held: Option<Held>,
+}
+
+/// Where the button went down.
+struct Held {
+    card: CardId,
+    action: Option<Action>,
+    at: Point,
+    serial: u32,
+}
+
+/// What the user did with a card.
+pub enum Wish {
+    /// Pressed a button and let it go there.
+    Click(CardId, Action),
+    /// Moves with the button down. Comes again until [`CardView::let_go`].
+    Drag {
+        card: CardId,
+        /// Proves to the compositor that the button is down.
+        serial: u32,
+    },
 }
 
 impl CardView {
@@ -82,6 +105,9 @@ impl CardView {
             let has_cards = !cards.scene(&surface.output, &names, 0).cards.is_empty();
             has_cards && names.contains(&surface.output) && surface.corner == corner
         });
+        let surfaces = &self.surfaces;
+        let is_there = |p: &Pointer| (surfaces.iter()).any(|s| *s.layer.wl_surface() == p.surface);
+        self.pointer = self.pointer.take().filter(is_there);
         for ((output, info), name) in outputs.iter().zip(&names) {
             if cards.scene(name, &names, 0).cards.is_empty() {
                 continue;
@@ -143,9 +169,15 @@ impl CardView {
         self.pointer = None;
     }
 
-    /// Follows the pointer, and returns the button that was clicked: pressed and let go
-    /// on the same one.
-    pub fn on_pointer(&mut self, event: &PointerEvent, now: u64) -> Option<(CardId, Action)> {
+    /// The compositor drags the card now, and tells nothing about the pointer until then.
+    pub fn let_go(&mut self) {
+        if let Some(pointer) = &mut self.pointer {
+            pointer.held = None;
+        }
+    }
+
+    /// Follows the pointer.
+    pub fn on_pointer(&mut self, event: &PointerEvent, now: u64) -> Option<Wish> {
         let is_here = |surface: &&Surface| *surface.layer.wl_surface() == event.surface;
         let surface = self.surfaces.iter().find(is_here)?;
         let at = Point {
@@ -156,28 +188,49 @@ impl CardView {
         let hit = |at| surface.drawn.as_ref()?.scene.hit(at);
         match event.kind {
             PointerEventKind::Leave { .. } => self.pointer = None,
-            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                let pressed = self.pointer.take().and_then(|pointer| pointer.pressed);
+            PointerEventKind::Enter { .. } => {
                 self.pointer = Some(Pointer {
                     surface: event.surface.clone(),
                     at,
-                    pressed,
+                    held: None,
                 });
             }
-            PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+            PointerEventKind::Motion { .. } => {
+                let held = self.pointer.take().and_then(|pointer| pointer.held);
+                let drags = held.as_ref().filter(|held| {
+                    let is_far = (at.x - held.at.x).abs().max((at.y - held.at.y).abs()) >= DRAG;
+                    // On a large button that can still be a click.
+                    is_far && (held.action.is_none() || hit(at) != Some((held.card, held.action)))
+                });
+                let wish = drags.map(|held| Wish::Drag {
+                    card: held.card,
+                    serial: held.serial,
+                });
+                self.pointer = Some(Pointer {
+                    surface: event.surface.clone(),
+                    at,
+                    held,
+                });
+                return wish;
+            }
+            PointerEventKind::Press { button, serial, .. } if button == BTN_LEFT => {
                 let pointer = self.pointer.as_mut()?;
                 let (card, action) = hit(pointer.at)?;
-                pointer.pressed = action
-                    .map(|a| (card, a))
-                    .filter(|_| now >= self.quiet_until);
+                let held = Held {
+                    card,
+                    action,
+                    at: pointer.at,
+                    serial,
+                };
+                pointer.held = (now >= self.quiet_until).then_some(held);
             }
             PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
                 let pointer = self.pointer.as_mut()?;
-                let pressed = pointer.pressed.take()?;
-                let (card, action) = hit(pointer.at)?;
-                if Some(pressed) == action.map(|action| (card, action)) {
+                let held = pointer.held.take()?;
+                let action = held.action?;
+                if hit(pointer.at) == Some((held.card, held.action)) {
                     self.quiet_until = now + QUIET;
-                    return Some(pressed);
+                    return Some(Wish::Click(held.card, action));
                 }
             }
             _ => {}
@@ -236,15 +289,6 @@ impl Surface {
         } = &what;
         let picture = draw::cards(scene, pictures, *hover, *size, *scale);
         let picture = picture.ok_or("no memory, or no size")?;
-        let side = |length: u32| i32::try_from(length).map_err(|error| error.to_string());
-        let (width, height) = (side(picture.width())?, side(picture.height())?);
-        let format = wl_shm::Format::Argb8888;
-        let buffer = self.pool.create_buffer(width, height, width * 4, format);
-        let (buffer, canvas) = buffer.map_err(|error| error.to_string())?;
-        let pixels = canvas.as_chunks_mut::<4>().0.iter_mut();
-        for (to, &[red, green, blue, alpha]) in pixels.zip(picture.data().as_chunks::<4>().0) {
-            *to = [blue, green, red, alpha];
-        }
         let region = Region::new(&wayland.compositor).map_err(|error| error.to_string())?;
         for card in &scene.cards {
             let rect = card.rect;
@@ -252,13 +296,33 @@ impl Surface {
         }
         let surface = self.layer.wl_surface();
         surface.set_input_region(Some(region.wl_region()));
-        surface.set_buffer_scale(side(*scale)?);
-        buffer
-            .attach_to(surface)
-            .map_err(|error| error.to_string())?;
-        surface.damage_buffer(0, 0, width, height);
-        surface.commit();
+        show(surface, &mut self.pool, &picture, *scale)?;
         self.drawn = Some(what);
         Ok(())
     }
+}
+
+/// Puts a picture on a surface.
+pub fn show(
+    surface: &WlSurface,
+    pool: &mut SlotPool,
+    picture: &Pixmap,
+    scale: u32,
+) -> Result<(), String> {
+    let side = |length: u32| i32::try_from(length).map_err(|error| error.to_string());
+    let (width, height) = (side(picture.width())?, side(picture.height())?);
+    let format = wl_shm::Format::Argb8888;
+    let buffer = pool.create_buffer(width, height, width * 4, format);
+    let (buffer, canvas) = buffer.map_err(|error| error.to_string())?;
+    let pixels = canvas.as_chunks_mut::<4>().0.iter_mut();
+    for (to, &[red, green, blue, alpha]) in pixels.zip(picture.data().as_chunks::<4>().0) {
+        *to = [blue, green, red, alpha];
+    }
+    surface.set_buffer_scale(side(scale)?);
+    buffer
+        .attach_to(surface)
+        .map_err(|error| error.to_string())?;
+    surface.damage_buffer(0, 0, width, height);
+    surface.commit();
+    Ok(())
 }

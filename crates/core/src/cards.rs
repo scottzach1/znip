@@ -24,6 +24,14 @@ pub enum Action {
     Close,
 }
 
+/// What goes on with a card for a while.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Busy {
+    /// The editor is open, or its result is being read.
+    Edited,
+    Dragged,
+}
+
 /// What the daemon has to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -57,8 +65,8 @@ struct Card {
     running: Vec<Action>,
     /// The user is done with it. It is out of sight, and ends when nothing is left to do.
     is_leaving: bool,
-    /// The editor is open, and until it closes the card can only be closed.
-    is_editing: bool,
+    /// Until that ends the card can only be closed.
+    busy: Option<Busy>,
     /// How often the picture was replaced.
     revision: u32,
     saved: Option<String>,
@@ -93,7 +101,7 @@ pub struct Place {
     pub picture: Size,
     /// Another one means that the picture is another.
     pub revision: u32,
-    pub is_editing: bool,
+    pub busy: Option<Busy>,
     pub rect: Rect,
 }
 
@@ -117,7 +125,7 @@ impl Cards {
             is_written: false,
             is_leaving: self.settings.close_after_use && !wanted.is_empty(),
             wanted,
-            is_editing: false,
+            busy: None,
             revision: 0,
             running: Vec::new(),
             saved: None,
@@ -138,7 +146,7 @@ impl Cards {
             wanted: Vec::new(),
             running: Vec::new(),
             is_leaving: false,
-            is_editing: false,
+            busy: None,
             revision: 0,
             saved: None,
             failed: Vec::new(),
@@ -174,18 +182,16 @@ impl Cards {
             return self.close(id, now);
         }
         let hides = self.settings.close_after_use;
-        let Some(card) = self.find(id).filter(|card| !card.is_editing) else {
+        let Some(card) = self.find(id).filter(|card| card.busy.is_none()) else {
             return Vec::new();
         };
         if action == Action::Edit {
-            // Not while its file is still being written or read.
-            let is_idle = card.is_written && card.wanted.is_empty() && card.running.is_empty();
-            if !is_idle || card.is_leaving {
-                return Vec::new();
-            }
-            card.is_editing = true;
-            card.idle_since = None;
-            return vec![Effect::Edit(id)];
+            let begins = card.begin(Busy::Edited);
+            return if begins {
+                vec![Effect::Edit(id)]
+            } else {
+                Vec::new()
+            };
         }
         // A second click while it happens changes nothing.
         if !card.wanted.contains(&action) && !card.running.contains(&action) {
@@ -195,10 +201,32 @@ impl Cards {
         self.settle(id, now)
     }
 
+    /// The user begins to drag a card. Returns whether that is possible now, and then it
+    /// has to end in [`Self::dropped`].
+    pub fn drag(&mut self, id: CardId) -> bool {
+        self.find(id).is_some_and(|card| card.begin(Busy::Dragged))
+    }
+
+    /// The user let go of the card. Another program may have taken the picture.
+    pub fn dropped(&mut self, id: CardId, is_taken: bool, now: u64) -> Vec<Effect> {
+        let hides = self.settings.close_after_use;
+        let is_dragged = |card: &&mut Card| card.busy == Some(Busy::Dragged);
+        // An editor from before a restart can have brought another picture meanwhile.
+        let Some(card) = self.find(id).filter(is_dragged) else {
+            return Vec::new();
+        };
+        card.busy = None;
+        card.idle_since = Some(now);
+        if is_taken && hides {
+            return self.close(id, now);
+        }
+        Vec::new()
+    }
+
     /// There is an edited picture, and it is being read. Has to end in [`Self::edited`].
     pub fn hold(&mut self, id: CardId) {
         if let Some(card) = self.find(id) {
-            card.is_editing = true;
+            card.busy = Some(Busy::Edited);
             card.idle_since = None;
             // What is being saved or copied is the picture before it, so it has to stay.
             card.is_leaving = false;
@@ -210,7 +238,7 @@ impl Cards {
         let Some(card) = self.find(id) else {
             return;
         };
-        card.is_editing = false;
+        card.busy = None;
         if card.running.is_empty() {
             card.idle_since = Some(now);
         }
@@ -312,7 +340,7 @@ impl Cards {
             };
             return wanted.into_iter().filter_map(begin).collect();
         }
-        if !card.is_editing {
+        if card.busy.is_none() {
             card.idle_since.get_or_insert(now);
         }
         let mut effects = Vec::new();
@@ -364,7 +392,7 @@ impl Cards {
                 id: card.id,
                 picture: card.picture,
                 revision: card.revision,
-                is_editing: card.is_editing,
+                busy: card.busy,
                 rect,
             });
             distance = end + GAP;
@@ -419,10 +447,23 @@ fn height(picture: Size) -> i32 {
     height.clamp(HEIGHTS.0, HEIGHTS.1)
 }
 
+impl Card {
+    /// Not while its file is still being written or read.
+    fn begin(&mut self, what: Busy) -> bool {
+        let is_idle = self.is_written && self.wanted.is_empty() && self.running.is_empty();
+        if !is_idle || self.is_leaving || self.busy.is_some() {
+            return false;
+        }
+        self.busy = Some(what);
+        self.idle_since = None;
+        true
+    }
+}
+
 impl Place {
     /// What can be done with the card.
     pub fn actions(&self) -> &'static [Action] {
-        if self.is_editing {
+        if self.busy.is_some() {
             &[Action::Close]
         } else {
             &[Action::Copy, Action::Save, Action::Edit, Action::Close]
@@ -528,6 +569,33 @@ mod tests {
         assert_eq!(cards.act(1, Action::Copy, 4), [Effect::Copy(1)]);
         // Not while it is being copied.
         assert_eq!(cards.act(1, Action::Edit, 4), []);
+    }
+
+    #[test]
+    fn a_dragged_card_closes_once_it_is_taken() {
+        let settings = |close_after_use| config::Cards {
+            timeout: 5,
+            close_after_use,
+            ..Default::default()
+        };
+        let mut cards = cards(settings(true), &[]);
+        // Its file is not there yet.
+        assert!(!cards.drag(1));
+        cards.written(1, Ok(()), 0);
+        assert!(cards.drag(1) && !cards.drag(1));
+        assert_eq!(cards.act(1, Action::Save, 1), []);
+        assert_eq!(cards.next_expiry(), None);
+        assert_eq!(cards.dropped(1, false, 7), []);
+        assert_eq!(cards.next_expiry(), Some(5007));
+        assert!(cards.drag(1));
+        assert_eq!(cards.dropped(1, true, 8), [Effect::Discard(1)]);
+
+        cards.add(2, SIZE, "A".into(), Vec::new());
+        cards.configure(settings(false));
+        cards.written(2, Ok(()), 9);
+        assert!(cards.drag(2));
+        assert_eq!(cards.dropped(2, true, 10), []);
+        assert_eq!(cards.next_expiry(), Some(5010));
     }
 
     #[test]
@@ -673,6 +741,8 @@ mod tests {
             Expire,
             Hold,
             Edited(bool),
+            Drag,
+            Dropped(bool),
         }
         use Event::*;
         let events = [
@@ -691,6 +761,9 @@ mod tests {
             Hold,
             Edited(true),
             Edited(false),
+            Drag,
+            Dropped(true),
+            Dropped(false),
         ];
         let count = events.len();
         for order in 0..count.pow(5) * 2 {
@@ -703,7 +776,7 @@ mod tests {
             let mut running = Vec::new();
             // Those of them that are about a picture before the last.
             let mut old = Vec::new();
-            let mut is_editing = false;
+            let (mut is_editing, mut is_dragged) = (false, false);
             let mut order = order / 2;
             for _ in 0..5 {
                 let event = events[order % count];
@@ -732,13 +805,14 @@ mod tests {
                     Expire => {
                         // Only if nothing is under way.
                         let is_idle = cards.next_expiry().is_some();
-                        assert!(!is_idle || (written && running.is_empty() && !is_editing));
+                        assert!(!is_idle || (written && running.is_empty()));
+                        assert!(!is_idle || !(is_editing || is_dragged));
                         asked |= is_idle;
                         cards.expire(u64::MAX)
                     }
                     // An editor from before a restart does so without being asked.
                     Hold if written => {
-                        (old, is_editing) = (running.clone(), true);
+                        (old, is_editing, is_dragged) = (running.clone(), true, false);
                         cards.hold(1);
                         Vec::new()
                     }
@@ -747,6 +821,20 @@ mod tests {
                         cards.edited(1, is_ok.then_some(SIZE), 0);
                         Vec::new()
                     }
+                    Drag => {
+                        if cards.drag(1) {
+                            assert!(written && running.is_empty() && !is_editing && !is_dragged);
+                            is_dragged = true;
+                        }
+                        Vec::new()
+                    }
+                    Dropped(is_taken) if is_dragged => {
+                        is_dragged = false;
+                        asked |= is_taken && hides;
+                        cards.dropped(1, is_taken, 0)
+                    }
+                    // Nothing is dragged any more, so it does nothing.
+                    Dropped(is_taken) => cards.dropped(1, is_taken, 0),
                     // Cannot happen.
                     Hold | Edited(_) | Written(_) | Finish(..) => continue,
                 };
@@ -755,7 +843,7 @@ mod tests {
                         Effect::Copy(1) => running.push(Action::Copy),
                         Effect::Save(1) => running.push(Action::Save),
                         Effect::Edit(1) => {
-                            assert!(written && running.is_empty() && !is_editing);
+                            assert!(written && running.is_empty() && !is_editing && !is_dragged);
                             is_editing = true;
                         }
                         Effect::Reply(1, _) => replies += 1,

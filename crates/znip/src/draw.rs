@@ -5,7 +5,7 @@ use tiny_skia::{
     Color, FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap,
     PixmapPaint, Rect, Stroke, Transform,
 };
-use znip_core::cards::{Action, CardId, Place, Scene, thumbnail};
+use znip_core::cards::{Action, Busy, CardId, Place, Scene, thumbnail};
 use znip_core::geometry::{self, Size};
 use znip_core::picture::Picture;
 
@@ -39,11 +39,11 @@ pub fn cards(
             draw_picture(&mut target, picture, place, scale, &mask)?;
         }
         let hovered = hover.filter(|(id, _)| *id == place.id);
-        if hovered.is_some() || place.is_editing {
+        if hovered.is_some() || place.busy.is_some() {
             let shade = rounded(rect(place.rect)?, RADIUS)?;
             target.fill_path(&shade, &paint(0, 120), FillRule::Winding, zoom, None);
         }
-        if place.is_editing {
+        if place.busy == Some(Busy::Edited) {
             // Says where the picture is.
             let middle = zoom
                 .pre_translate(
@@ -69,6 +69,34 @@ pub fn cards(
         };
         target.stroke_path(&outline, &paint(255, 60), &edge, zoom, None);
     }
+    Some(target)
+}
+
+/// What follows the pointer while a card is dragged: a smaller picture, below and to the
+/// right of the pointer, so that the user sees where it goes.
+pub fn dragged(picture: &Picture, scale: u32) -> Option<Pixmap> {
+    const GAP: u32 = 14;
+    let half = |length: u32| (length / 2).max(1);
+    let size = Size {
+        width: half(picture.size.width),
+        height: half(picture.size.height),
+    };
+    let small = opaque(&picture.shrink(size))?;
+    let gap = GAP * scale;
+    // With two edges around it, in whole logical pixels, which the protocol asks for.
+    let side = |length: u32| (length + gap + 2 * scale).next_multiple_of(scale);
+    let mut target = Pixmap::new(side(size.width), side(size.height))?;
+    let whole = Transform::identity();
+    let (width, height) = (size.width as f32, size.height as f32);
+    let frame = Rect::from_xywh(gap as f32, gap as f32, width, height)?;
+    // Or it could not be seen above what it shows.
+    for (steps, grey, alpha) in [(2, 0, 110), (1, 240, 255)] {
+        let edge = (steps * scale) as f32;
+        target.fill_rect(frame.outset(edge, edge)?, &paint(grey, alpha), whole, None);
+    }
+    let gap = i32::try_from(gap).ok()?;
+    let copy = PixmapPaint::default();
+    target.draw_pixmap(gap, gap, small.as_ref(), &copy, whole, None);
     Some(target)
 }
 
@@ -104,12 +132,7 @@ fn draw_picture(
     } else {
         picture
     };
-    let mut pixels = Pixmap::new(picture.size.width, picture.size.height)?;
-    let rgba = pixels.data_mut().as_chunks_mut::<4>().0;
-    for (to, from) in rgba.iter_mut().zip(picture.rgb.as_chunks::<3>().0) {
-        to[..3].copy_from_slice(from);
-        to[3] = 255;
-    }
+    let pixels = opaque(picture)?;
     let scale = i32::try_from(scale).ok()?;
     let middle = |start: i32, length: i32, picture: u32| {
         let picture = i32::try_from(picture).ok()?;
@@ -127,6 +150,16 @@ fn draw_picture(
     let zoom = zoom.post_translate(x, y);
     target.draw_pixmap(0, 0, pixels.as_ref(), &paint, zoom, Some(mask));
     Some(())
+}
+
+fn opaque(picture: &Picture) -> Option<Pixmap> {
+    let mut pixels = Pixmap::new(picture.size.width, picture.size.height)?;
+    let rgba = pixels.data_mut().as_chunks_mut::<4>().0;
+    for (to, from) in rgba.iter_mut().zip(picture.rgb.as_chunks::<3>().0) {
+        to[..3].copy_from_slice(from);
+        to[3] = 255;
+    }
+    Some(pixels)
 }
 
 fn buttons(

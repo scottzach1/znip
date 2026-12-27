@@ -10,6 +10,7 @@ mod client;
 mod clipboard;
 mod daemon;
 mod desktop;
+mod drag;
 mod draw;
 mod jobs;
 mod log;

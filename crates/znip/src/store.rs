@@ -10,10 +10,14 @@ use znip_core::config::{self, Config};
 use znip_core::picture::Picture;
 use znip_core::waiting::{self, Waiting};
 
-/// Enough for every id to have others after it.
 /// The device and number of a file.
 pub type Version = (u64, u64);
 
+/// How many dragged captures stay for the programs that got them.
+const MAX_DRAGGED: usize = 10;
+/// How many bytes they may have together, except for the newest.
+const MAX_DRAGGED_BYTES: u64 = 100_000_000;
+/// Enough for every id to have others after it.
 const MAX_ID: CardId = 1 << 60;
 
 /// The folder for captures that wait, each with a PNG and a JSON file. A capture is only
@@ -95,6 +99,71 @@ impl Folder {
 
     fn about(&self, id: CardId) -> PathBuf {
         self.0.join(format!("{id}.json"))
+    }
+
+    /// Where the files are that other programs get. Each has a folder of its own, with a
+    /// number, so that its name can be the usual one.
+    fn dragged(&self) -> PathBuf {
+        self.0.join("dragged")
+    }
+
+    /// Makes a file that another program can keep using after the card is gone. A copy,
+    /// as the program may change it.
+    pub fn lend(&self, id: CardId, number: u64, stem: &str) -> Result<PathBuf, String> {
+        let error = |error: std::io::Error| format!("cannot drag the capture: {error}");
+        let mut from = File::open(self.picture(id)).map_err(error)?;
+        let entries = fs::read_dir(self.dragged()).into_iter().flatten().flatten();
+        let number_of = |entry: fs::DirEntry| entry.file_name().to_str()?.parse().ok();
+        let mut numbers: Vec<u64> = entries.filter_map(number_of).collect();
+        numbers.sort_unstable();
+        let mut total = from.metadata().map_err(error)?.len();
+        // The newest first, and with this one.
+        for (count, &old) in (2..).zip(numbers.iter().rev()) {
+            let files = fs::read_dir(self.dragged().join(old.to_string()));
+            let sizes = files.into_iter().flatten().flatten();
+            let sizes = sizes.filter_map(|file| file.metadata().ok());
+            total += sizes.map(|found| found.len()).sum::<u64>();
+            if count > MAX_DRAGGED || total > MAX_DRAGGED_BYTES {
+                self.take_back(old);
+            }
+        }
+        let folder = self.dragged().join(number.to_string());
+        let mut options = DirBuilder::new();
+        options.recursive(true).mode(0o700);
+        options.create(&folder).map_err(error)?;
+        let path = folder.join(format!("{stem}.png"));
+        let mut options = OpenOptions::new();
+        let options = options.write(true).create_new(true).mode(0o600);
+        let copied = options
+            .open(&path)
+            .and_then(|mut to| std::io::copy(&mut from, &mut to));
+        if let Err(failed) = copied {
+            self.take_back(number);
+            return Err(error(failed));
+        }
+        Ok(path)
+    }
+
+    /// Deletes a file that no program got.
+    pub fn take_back(&self, number: u64) {
+        match fs::remove_dir_all(self.dragged().join(number.to_string())) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                log(&format!("cannot delete a dragged capture: {error}"));
+            }
+            _ => {}
+        }
+        // Only if that was the last one.
+        let _ = fs::remove_dir(self.dragged());
+    }
+
+    /// Deletes all files that other programs got.
+    pub fn take_all_back(&self) {
+        match fs::remove_dir_all(self.dragged()) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                log(&format!("cannot delete the dragged captures: {error}"));
+            }
+            _ => {}
+        }
     }
 
     /// Adds a capture. Takes a moment, so only for workers.
@@ -267,6 +336,44 @@ mod tests {
         assert_eq!(fs::read_to_string(&second).unwrap(), "2");
         let mode = fs::metadata(&second).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dragged_captures_outlive_their_card() {
+        let dir = folder("dragged");
+        let folder = Folder::open(dir.clone()).unwrap();
+        fs::write(folder.picture(1), "picture").unwrap();
+        let path = folder.lend(1, 7, "a b").unwrap();
+        assert_eq!(path, dir.join("dragged/7/a b.png"));
+        // The program may do with it what it wants.
+        fs::write(&path, "changed").unwrap();
+        assert_eq!(fs::read(folder.picture(1)).unwrap(), b"picture");
+        for number in 100..120 {
+            folder.lend(1, number, "a").unwrap();
+        }
+        folder.remove(1);
+        let folder = Folder::open(dir.clone()).unwrap();
+        assert!(folder.ids().is_empty());
+        assert!(!path.exists() && !dir.join("dragged/109").exists());
+        let kept = |number| fs::read(dir.join(format!("dragged/{number}/a.png")));
+        assert!((110..120).all(|number| kept(number).unwrap() == b"picture"));
+        // A large one pushes out all before it, but not itself.
+        let large = File::create(folder.picture(2)).unwrap();
+        large.set_len(MAX_DRAGGED_BYTES).unwrap();
+        folder.lend(2, 130, "a").unwrap();
+        assert_eq!(fs::read_dir(dir.join("dragged")).unwrap().count(), 1);
+        folder.remove(2);
+        // There is nothing to drag.
+        assert!(folder.lend(1, 200, "a").is_err());
+        folder.take_back(130);
+        folder.take_back(130);
+        assert!(!dir.join("dragged").exists());
+        fs::write(folder.picture(3), "picture").unwrap();
+        folder.lend(3, 140, "a").unwrap();
+        folder.take_all_back();
+        folder.take_all_back();
+        assert!(!dir.join("dragged").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

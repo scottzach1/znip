@@ -1,9 +1,11 @@
 //! A window for the tests, with another colour in each quarter: red and green above,
 //! blue and white below. Prints its size whenever the compositor has it, and
-//! `enter` and `click` to the errors when the mouse does that.
-//! Usage: window APP_ID
+//! `enter` and `click` to the errors when the mouse does that. With the last two, it takes
+//! what is dropped on it as that type, and writes it into a file.
+//! Usage: window APP_ID [FILE TYPE]
 
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
@@ -17,9 +19,16 @@ use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use std::error::Error;
+use std::io::Read;
+use std::os::fd::AsFd;
+use std::sync::Arc;
+use wayland_client::backend::ObjectData;
 use wayland_client::globals::registry_queue_init;
+use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
+use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceManager};
+use wayland_client::protocol::wl_data_offer::WlDataOffer;
 use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
-use wayland_client::{Connection, QueueHandle};
+use wayland_client::{Connection, Proxy, QueueHandle};
 
 struct App {
     registry: RegistryState,
@@ -30,6 +39,11 @@ struct App {
     pool: SlotPool,
     window: Window,
     is_closed: bool,
+    /// The type that it takes.
+    wanted: Option<String>,
+    offer: Option<WlDataOffer>,
+    /// Let go over it.
+    dropped: Option<WlDataOffer>,
     drawn: Option<(u32, u32)>,
 }
 
@@ -54,17 +68,93 @@ fn main() -> Result<(), Box<dyn Error>> {
         shm,
         window,
         is_closed: false,
+        wanted: std::env::args().nth(3),
+        offer: None,
+        dropped: None,
         drawn: None,
     };
+    let drags: WlDataDeviceManager = globals.bind(&queue, 3..=3, Drags)?;
+    let seat: wl_seat::WlSeat = globals.bind(&queue, 1..=1, Drags)?;
+    let _device = drags.get_data_device(&seat, &queue, Drags);
     while !app.is_closed {
         events.blocking_dispatch(&mut app)?;
         if let Some((width, height)) = app.drawn.take() {
             events.roundtrip(&mut app)?;
             println!("{width} {height}");
         }
+        if let (Some(offer), Some(wanted)) = (app.dropped.take(), &app.wanted) {
+            let (mut from, to) = std::io::pipe()?;
+            offer.receive(wanted.clone(), to.as_fd());
+            drop(to);
+            connection.flush()?;
+            let mut bytes = Vec::new();
+            from.read_to_end(&mut bytes)?;
+            let file = std::env::args().nth(2).ok_or("no file")?;
+            std::fs::write(format!("{file}.part"), bytes)?;
+            std::fs::rename(format!("{file}.part"), file)?;
+            offer.finish();
+            offer.destroy();
+        }
     }
     Ok(())
 }
+
+/// Marks the objects for dropping something.
+struct Drags;
+
+impl Dispatch2<WlDataDevice, App> for Drags {
+    fn event(
+        &self,
+        app: &mut App,
+        _: &WlDataDevice,
+        event: wl_data_device::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        match event {
+            wl_data_device::Event::Enter {
+                serial,
+                id: Some(offer),
+                ..
+            } => {
+                offer.accept(serial, app.wanted.clone());
+                if app.wanted.is_some() {
+                    offer.set_actions(DndAction::Copy, DndAction::Copy);
+                }
+                eprintln!("dragged");
+                app.offer = Some(offer);
+            }
+            wl_data_device::Event::Leave => {
+                if let Some(offer) = app.offer.take() {
+                    offer.destroy();
+                }
+            }
+            wl_data_device::Event::Drop => app.dropped = app.offer.take(),
+            _ => {}
+        }
+    }
+
+    fn event_created_child(_: u16, queue: &QueueHandle<App>) -> Arc<dyn ObjectData> {
+        queue.make_data::<WlDataOffer, _>(Drags)
+    }
+}
+
+macro_rules! ignore {
+    ($($object:ty),*) => {$(
+        impl Dispatch2<$object, App> for Drags {
+            fn event(
+                &self,
+                _: &mut App,
+                _: &$object,
+                _: <$object as Proxy>::Event,
+                _: &Connection,
+                _: &QueueHandle<App>,
+            ) {
+            }
+        }
+    )*};
+}
+ignore!(WlDataOffer, WlDataDeviceManager, wl_seat::WlSeat);
 
 impl App {
     fn draw(&mut self, width: u32, height: u32) -> Result<(), Box<dyn Error>> {

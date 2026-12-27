@@ -1,6 +1,7 @@
 //! The connection to the compositor: what it offers, its monitors, and the windows.
 
 use crate::clipboard::{Clipboard, Pastes};
+use crate::card_view::Wish;
 use crate::daemon::App;
 use crate::select_view::Keys;
 use crate::socket::Session;
@@ -21,6 +22,9 @@ use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 use std::os::unix::net::UnixStream;
 use wayland_client::globals::{BindError, GlobalList, registry_queue_init};
+use wayland_client::protocol::wl_data_device::WlDataDevice;
+use wayland_client::protocol::wl_data_device_manager::WlDataDeviceManager;
+use wayland_client::protocol::wl_data_offer::WlDataOffer;
 use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_output::{Transform, WlOutput};
 use wayland_client::protocol::wl_pointer::WlPointer;
@@ -60,6 +64,10 @@ pub struct Wayland {
     pub clipboard: Option<ExtDataControlManagerV1>,
     pub clipboard_device: Option<ExtDataControlDeviceV1>,
     pub pastes: Pastes,
+    pub drags: Option<WlDataDeviceManager>,
+    pub drag_device: Option<WlDataDevice>,
+    /// Something that is dragged over a card.
+    pub drag_offer: Option<WlDataOffer>,
     pointer: Option<Pointer>,
     registry: RegistryState,
     outputs: OutputState,
@@ -100,6 +108,10 @@ impl Wayland {
             clipboard: globals.bind(&queue, 1..=1, Clipboard).ok(),
             clipboard_device: None,
             pastes: Pastes::default(),
+            // Before this version nobody says whether a drop has worked.
+            drags: globals.bind(&queue, 3..=3, Silent).ok(),
+            drag_device: None,
+            drag_offer: None,
             pointer: None,
             registry: RegistryState::new(globals),
             outputs: OutputState::new(globals, &queue),
@@ -258,7 +270,12 @@ impl SeatHandler for App {
             self.view.pointer_gone();
         }
     }
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {
+        // The next drag makes another one.
+        if let Some(device) = self.wayland.drag_device.take() {
+            device.release();
+        }
+    }
 }
 
 impl PointerHandler for App {
@@ -289,9 +306,13 @@ impl PointerHandler for App {
                 self.choose(choice);
             }
             let now = self.now();
-            if let Some((card, action)) = self.view.on_pointer(event, now) {
-                let effects = self.cards.act(card, action, now);
-                self.carry_out(effects);
+            match self.view.on_pointer(event, now) {
+                Some(Wish::Click(card, action)) => {
+                    let effects = self.cards.act(card, action, now);
+                    self.carry_out(effects);
+                }
+                Some(Wish::Drag { card, serial }) => self.drag(card, serial, &event.surface),
+                None => {}
             }
         }
     }

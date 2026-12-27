@@ -207,6 +207,29 @@ to wait for it, and what was copied before stays if it fails. Each copy makes a 
 source, because the protocol does not let one be used twice. smithay-client-toolkit does
 not cover this protocol, so znip uses it directly.
 
+## Dragging
+
+`wl_data_device` drags a card, as any Wayland program does. It begins when the pointer has
+moved 8 pixels with the button down, and has left the button that it was on. Until then it
+is a click. Meanwhile the card can only be closed, and does not time out. A smaller picture
+follows the pointer.
+
+| Type | What the program gets |
+|---|---|
+| `text/uri-list` | The address of a PNG file. Most programs take this |
+| `image/png` | The picture, as when it pastes |
+
+The file is a copy with the name that Save would give it, in `dragged/{number}/` in the
+waiting folder. A copy, because programs often open it long after the drop, when the card
+is gone, and may even change it. The last ten stay, or fewer if they have over 100 MB
+together, which is on top of the 500 MB for waiting captures. The event loop makes the copy
+itself, as that takes milliseconds in memory and the button may go up at any time. If nobody takes the card, its file is
+deleted at once.
+
+After the program says that it has finished, the card closes, if `close_after_use` is set.
+If it takes nothing, the card stays. This needs version 3 of the protocol, as before that
+nobody says how a drop ended.
+
 ## Editor
 
 `znip-edit CAPTURE RESULT` is a program of its own, so that its toolkit, a font and the

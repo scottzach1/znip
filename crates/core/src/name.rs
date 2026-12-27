@@ -33,6 +33,19 @@ pub fn stem(pattern: &str, app: &str, now: &ZonedDateTime) -> Result<String, Str
     Ok(if clean.is_empty() { "capture" } else { clean }.into())
 }
 
+/// The address of a file for other programs.
+pub fn uri(path: &[u8]) -> String {
+    let mut uri = String::from("file://");
+    for &byte in path {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
 fn time(pattern: &str, now: &ZonedDateTime) -> Result<String, String> {
     jiff::fmt::strtime::format(pattern, now).map_err(|error| format!("is not valid: {error}"))
 }
@@ -87,6 +100,12 @@ mod tests {
         assert_eq!(name, format!("{}_2026", "é".repeat(50)));
         let name = stem("{app}{app}{app}", &"é".repeat(500), &noon()).unwrap();
         assert_eq!(name.len(), MAX_BYTES);
+    }
+
+    #[test]
+    fn an_address_has_no_odd_characters() {
+        let uri = uri("/run/a b/é%\n#.png".as_bytes());
+        assert_eq!(uri, "file:///run/a%20b/%C3%A9%25%0A%23.png");
     }
 
     #[test]

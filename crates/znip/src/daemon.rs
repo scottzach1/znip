@@ -4,6 +4,7 @@ use crate::card_view::CardView;
 use crate::client;
 use crate::clipboard;
 use crate::desktop::Desktop;
+use crate::drag::Drag;
 use crate::jobs::{Job, Read};
 use crate::log::log;
 use crate::socket::{self, Client, Session};
@@ -68,7 +69,9 @@ pub struct App {
     finding: Vec<CardId>,
     /// The editors that are open, with their number and what tells them to close.
     editors: HashMap<CardId, (u64, Option<ChildStdin>)>,
-    is_ending: bool,
+    /// One is under the pointer, and programs may still read others.
+    pub drags: Vec<Drag>,
+    pub is_ending: bool,
     /// Whoever asked the daemon to end. They are told once it has.
     quitting: Vec<Client>,
     /// Commands that came after that. They get no answer, and so ask the next daemon.
@@ -185,6 +188,7 @@ pub fn run(session: &Session) -> Result<(), String> {
         damaged: Vec::new(),
         finding: Vec::new(),
         editors: HashMap::new(),
+        drags: Vec::new(),
         is_ending: false,
         quitting: Vec::new(),
         late: Vec::new(),
@@ -297,6 +301,7 @@ impl App {
     /// Ends all captures that have no card yet. The others are still written.
     fn end(&mut self) {
         self.is_ending = true;
+        self.end_drag();
         self.end_jobs();
     }
 
@@ -575,6 +580,7 @@ impl App {
         for id in self.damaged.drain(..).chain(self.finding.drain(..)) {
             self.folder.remove(id);
         }
+        self.forget_dragged();
         let effects = self.cards.clear(self.now());
         self.carry_out(effects);
     }

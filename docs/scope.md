@@ -53,7 +53,7 @@ save = false
 position = "bottom-left"  # or bottom-right, top-left, top-right
 max_visible = 5           # older ones wait out of sight
 timeout = 0               # seconds until a card closes, 0 for never
-close_after_use = true    # after Copy or Save
+close_after_use = true    # after Copy, Save, or dropping it on a program
 ```
 
 ## In scope
@@ -106,8 +106,10 @@ close_after_use = true    # after Copy or Save
 - `znip window` captures only the window itself. Menus that are open may be missing.
 - Without a window manager that znip can ask, `window` fails and `screen` needs
   `--output`, unless there is only one monitor.
-- Programs in a sandbox such as Flatpak may not be able to read a dragged file that
-  has not been saved.
+- Programs in a sandbox such as Flatpak may not be able to read a dragged file. If they
+  take pictures, that still works.
+- Chrome gets nothing from a drag if it runs under XWayland. As a Wayland program it does,
+  and so does Firefox either way.
 
 ## Decisions
 

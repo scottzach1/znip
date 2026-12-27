@@ -31,6 +31,7 @@ crates/znip/src/
   select_view.rs          the surfaces for selecting and picking
   draw.rs                 icons, buttons, rounded pictures
   clipboard.rs            sources, and answering programs that paste
+  drag.rs                 dragging a card into another program
   desktop.rs              asks zbspwm, on a worker
   log.rs                  errors, limited so that they cannot fill the memory
   store.rs                config, waiting captures and saved files
@@ -81,7 +82,7 @@ enum Effect { Copy(CardId), Save(CardId), Edit(CardId), Discard(CardId), Reply(C
 next moment when a card times out. What may be deleted, and when, is decided only there,
 so that rule 3 of the [scope](scope.md#principles) can be tested without a compositor:
 
-- `Discard` follows only from Close, `znip clear`, a timeout, or a Save or Copy that has
+- `Discard` follows only from Close, `znip clear`, a timeout, or a Save, Copy or drag that has
   succeeded. If one fails, the card comes back.
 - `is_leaving` is for `close_after_use`: the card is gone at once, but exists until then.
 - A card does not time out while something is still to be done with it.
