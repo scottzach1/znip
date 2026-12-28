@@ -159,9 +159,9 @@ Waiting cards survive a daemon restart, but are cleared when you log out, except
 
 `znip record` lets you click a window or drag out a region while the screen goes on. A bar at the bottom of the screen then has switches for the system audio, the microphone and the camera, and it keeps your last choices. Click the red button, or run `znip record` again, to start. The cross cancels it. `znip record --now` starts without the bar and with the last choices, the camera too.
 
-A red frame and a control with the time stay around the region, outside of the video. Click the time on the control, or run `znip record` again, to stop.
+A red frame and a control with the time stay around the region, and the rest of the screen is a little darker. None of that is in the video. Click the time on the control, or run `znip record` again, to stop.
 
-- The left button of the control, or `znip pause`, pauses the recording and goes on with it. The frame is grey while it is paused, and nothing from that time is in the video. The camera and the microphone stay on meanwhile.
+- The left button of the control, or `znip pause`, pauses the recording and goes on with it. While it is paused, the frame is grey, the rest of the screen is as bright as always, and nothing from that time is in the video. The camera and the microphone stay on meanwhile.
 - The result is an MP4 file (H.264) with the mouse pointer, and one sound track if you chose any sound. That comes from the default output and input of PulseAudio, or of PipeWire with `pipewire-pulse`.
 - The picture of the camera is in a box with round corners inside of the region. Drag it wherever you like in there, before or while you record. With several cameras, click the switch again for the next one.
 - The video shows a fixed part of the screen: if a window moves away, the recording does not follow it, and whatever covers it is recorded too.
@@ -207,6 +207,7 @@ close_after_use = true    # after Copy, Save, or dropping it on a program
 [recording]
 directory = "~/Videos/Recordings"
 fps = 30                  # at most, up to 60
+dim = 30                  # how much darker the rest of the screen is, in percent, 0 for not at all
 ```
 
 Changes take effect on the next capture and update open cards as well. The save directory is created automatically when needed.

@@ -58,6 +58,7 @@ close_after_use = true    # after Copy, Save, or dropping it on a program
 [recording]
 directory = "~/Videos/Recordings"
 fps = 30                  # at most, up to 60
+dim = 30                  # how much darker the rest of the screen is, in percent, 0 for not at all
 ```
 
 Validation rules:
@@ -66,6 +67,7 @@ Validation rules:
 - `save.filename` must be 1–200 bytes, cannot contain `/`, and must be a valid `strftime` format string.
 - `recording.directory` follows the rules of `save.directory`, and recordings are named by `save.filename`.
 - `recording.fps` must be between `1` and `60`.
+- `recording.dim` must be between `0` and `90`.
 - `cards.max_visible` must be between `1` and `20`.
 
 ## What znip does
@@ -113,6 +115,7 @@ Window capture and window picking currently require [zbspwm](https://github.com/
 - The camera is shown on the screen, inside of the region, and is recorded from there, as in a mirror. It is a quarter as wide as the region, from 120 to 400 pixels, and smaller in small regions. One that is less than 64 wide or 48 high has no room for it. It covers what is below it for the mouse too.
 - A recording has one sound track with the system audio and the microphone together, from the default devices. Without PulseAudio or `pipewire-pulse`, or if a device is gone, it goes on without that sound and says so.
 - A recording is a fixed part of one monitor. It does not follow a window that moves, and shows what covers it. If the monitor changes its size or scale, or is unplugged, the recording ends and is kept. After a change of the scale, its last picture may show the red frame.
+- While recording, everything on that monitor outside of the region is darker, and so are screenshots of it. Set `recording.dim` to `0` if you do not want that. Other monitors stay as they are.
 - While recording, cards are hidden on that monitor if they could be in the recording.
 - The control is below, above or next to the region. If there is no room for it, such as with a single window that fills the screen, run `znip record` again to stop, and `znip pause` to pause.
 - `recording.fps` is about the most that a video has. It has fewer frames where nothing changes, which a few video editors do not handle well.

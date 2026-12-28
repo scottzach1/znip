@@ -90,7 +90,7 @@ The box is moved with a transparent surface that is as large as the area and nev
 
 What is around a recording cannot be in it, as it is a part of a monitor and not of a window:
 
-- The red frame and the control are outside of the area. The control goes below, above or next to it, and is left out if there is no room.
+- The red frame, the control and what makes the rest of the monitor darker are outside of the area. The control goes below, above or next to it, and is left out if there is no room.
 - Cards on that monitor are hidden if the area overlaps the strip where they are.
 - The selection, and later the bar, are taken off the screen before the first frame is requested.
 

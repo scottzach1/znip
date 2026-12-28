@@ -47,6 +47,9 @@ pub struct RecordView {
     line: WlBuffer,
     paused_line: WlBuffer,
     lines: Vec<Patch>,
+    /// Makes the rest of the monitor darker, unless the user does not want that.
+    shade: Option<WlBuffer>,
+    shades: Vec<Patch>,
     /// The bar until it starts, and then the control. Not there if the area leaves no room
     /// for that.
     control: Option<Control>,
@@ -88,6 +91,7 @@ impl RecordView {
         output: &WlOutput,
         place: &Place,
         choices: Choices,
+        dim: u32,
     ) -> Result<Self, String> {
         let viewports = wayland.viewports.as_ref();
         let viewports = viewports.ok_or("the compositor lacks wp_viewporter")?;
@@ -112,8 +116,12 @@ impl RecordView {
         layer
             .wl_surface()
             .set_input_region(Some(region.wl_region()));
-        let lines = (0..4).map(|_| Patch::new(wayland, layer.wl_surface()));
-        let lines = lines.collect::<Result<_, _>>()?;
+        let shade = (dim > 0).then(|| pixel(wayland, [0, 0, 0, u32::MAX / 100 * dim]));
+        let shade = shade.transpose()?;
+        // First, as the later ones are above them.
+        let patches = || (0..4).map(|_| Patch::new(wayland, layer.wl_surface()));
+        let shades = patches().collect::<Result<_, _>>()?;
+        let lines = patches().collect::<Result<_, _>>()?;
         // The compositor answers with the size.
         layer.commit();
         Ok(Self {
@@ -126,6 +134,8 @@ impl RecordView {
             line,
             paused_line,
             lines,
+            shade,
+            shades,
             control: None,
             choices: Some(choices),
             camera: None,
@@ -146,7 +156,7 @@ impl RecordView {
         }
         let whole = size.rect();
         self.whole = Some(size);
-        self.draw_lines(whole);
+        self.draw_around(size);
         self.put_control(wayland);
         self.viewport.set_destination(whole.width, whole.height);
         let surface = self.layer.wl_surface();
@@ -192,7 +202,7 @@ impl RecordView {
         self.choices = None;
         self.put_control(wayland);
         if let Some(whole) = self.whole {
-            self.draw_lines(whole.rect());
+            self.draw_around(whole);
         }
         self.layer.commit();
         self.draw();
@@ -206,14 +216,30 @@ impl RecordView {
         }
     }
 
-    fn draw_lines(&mut self, whole: Rect) {
+    /// Draws the frame, and makes the rest darker except during a pause.
+    fn draw_around(&mut self, monitor: Size) {
         let line = if self.is_paused || self.choices.is_some() {
             &self.paused_line
         } else {
             &self.line
         };
         for (patch, place) in self.lines.iter_mut().zip(recording::frame(self.area)) {
-            patch.put(place.intersection(whole), line);
+            patch.put(place.intersection(monitor.rect()), line);
+        }
+        let Some(shade) = &self.shade else {
+            return;
+        };
+        for (patch, place) in self
+            .shades
+            .iter_mut()
+            .zip(recording::rest(self.area, monitor))
+        {
+            let place = if self.is_paused {
+                Rect::default()
+            } else {
+                place
+            };
+            patch.put(place, shade);
         }
     }
 
@@ -226,7 +252,7 @@ impl RecordView {
         (self.seconds, self.is_paused) = (seconds, is_paused);
         self.draw();
         if is_other && let Some(whole) = self.whole {
-            self.draw_lines(whole.rect());
+            self.draw_around(whole);
             self.layer.commit();
         }
     }

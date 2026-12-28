@@ -315,7 +315,8 @@ impl App {
         let output = outputs.find(|(_, info)| info.id == place.info.id);
         let (output, _) = output.ok_or("the monitor is gone")?;
         drop(outputs);
-        let view = RecordView::new(&self.wayland, &output, place, self.choices.clone())?;
+        let dim = self.config.recording.dim;
+        let view = RecordView::new(&self.wayland, &output, place, self.choices.clone(), dim)?;
         Ok((self.new_id(), output, view))
     }
 

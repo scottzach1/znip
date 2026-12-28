@@ -2,6 +2,7 @@
 //! bar before it starts.
 
 use crate::geometry::{Point, Rect, Size};
+use crate::selection;
 use serde::{Deserialize, Serialize};
 
 /// The control with the time, in logical pixels.
@@ -14,7 +15,7 @@ pub const PAUSE: u32 = 36;
 /// Between the area and its frame, as a scaled monitor may round either into the other.
 const GAP: i32 = 1;
 /// How thick the frame is.
-const LINE: i32 = 2;
+const LINE: i32 = 3;
 /// Between the area and the control.
 const SPACE: i32 = 10;
 
@@ -160,13 +161,23 @@ pub fn even(area: Rect) -> Option<Rect> {
 
 /// The lines around the area, none of them in it.
 pub fn frame(area: Rect) -> [Rect; 4] {
-    let grow = |rect: Rect, by: i32| Rect {
-        x: rect.x.saturating_sub(by),
-        y: rect.y.saturating_sub(by),
-        width: rect.width.saturating_add(2 * by),
-        height: rect.height.saturating_add(2 * by),
-    };
-    crate::selection::edges(grow(area, GAP + LINE), LINE)
+    selection::edges(framed(area), LINE)
+}
+
+/// What is around the frame on a monitor of that size.
+pub fn rest(area: Rect, monitor: Size) -> [Rect; 4] {
+    selection::around(monitor.rect(), framed(area))
+}
+
+/// The area with its frame.
+fn framed(area: Rect) -> Rect {
+    let by = GAP + LINE;
+    Rect {
+        x: area.x.saturating_sub(by),
+        y: area.y.saturating_sub(by),
+        width: area.width.saturating_add(2 * by),
+        height: area.height.saturating_add(2 * by),
+    }
 }
 
 /// Where the control is on a monitor of that size: below the area, above it, or next to
@@ -256,6 +267,23 @@ mod tests {
             }
         }
         assert_eq!(control(MONITOR.rect(), MONITOR), None);
+    }
+
+    #[test]
+    fn the_rest_starts_at_the_frame() {
+        let area = rect(100, 50, 300, 200);
+        let rest = rest(area, MONITOR);
+        for part in rest {
+            for other in frame(area).into_iter().chain([area]) {
+                assert!(part.intersection(other).is_empty());
+            }
+        }
+        // Together with the area, the frame and the gap, that is all.
+        let size = |rect: &Rect| rect.width * rect.height;
+        let sum: i32 = rest.iter().map(size).sum();
+        assert_eq!(sum + 308 * 208, size(&MONITOR.rect()));
+        let nothing = super::rest(MONITOR.rect(), MONITOR);
+        assert!(nothing.iter().all(|part| part.is_empty()));
     }
 
     #[test]

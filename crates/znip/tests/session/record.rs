@@ -129,7 +129,7 @@ fn a_part_of_the_screen_becomes_a_video() {
     let mut sway = Sway::with_window("move 10 10");
     let command = record(&mut sway, "--save");
     let look = sway.look();
-    // A frame around it, and the control below. The rest is as always.
+    // A frame around it, and the control below. The rest is darker.
     for (x, y) in [(300, 48), (300, 152), (218, 100), (422, 100)] {
         let [red, green, _] = look.at(x, y);
         assert!(
@@ -139,7 +139,8 @@ fn a_part_of_the_screen_becomes_a_video() {
         );
     }
     assert_eq!(look.at(320, 162), [34; 3]);
-    assert_eq!((look.at(60, 20), look.at(230, 60)), (RED, RED));
+    assert!(is_dark(look.at(60, 20)), "{:?}", look.at(60, 20));
+    assert_eq!((look.at(220, 50), look.at(230, 60)), (RED, RED));
     std::thread::sleep(Duration::from_millis(1500));
     let output = stop(&sway, command).succeeds();
     assert!(output.contains("/Videos/Recordings/region_20") && output.ends_with(".mp4\n"));
@@ -165,7 +166,8 @@ fn a_part_of_the_screen_becomes_a_video() {
         );
     }
     wait_for("the screen as before", || {
-        sway.look().at(300, 48) == RED && sway.look().at(320, 162) == GREEN
+        let look = sway.look();
+        (look.at(60, 20), look.at(300, 48), look.at(320, 162)) == (RED, RED, GREEN)
     });
     assert!(videos(&sway).is_empty());
 }
@@ -217,14 +219,18 @@ fn nothing_from_a_pause_is_in_the_video() {
         let command = record(&mut sway, "--save");
         std::thread::sleep(Duration::from_millis(500));
         pause(&mut sway);
-        // Its frame is grey meanwhile.
-        wait_for("pause", || sway.look().at(300, 48) == [170; 3]);
+        // Its frame is grey meanwhile, and nothing is darker.
+        wait_for("pause", || {
+            sway.look().at(300, 48) == [170; 3] && sway.look().at(60, 20) == RED
+        });
         sway.tell("[app_id=above] move position 220 50");
         std::thread::sleep(Duration::from_millis(1500));
         sway.tell(away);
         wait_for("red below", || sway.look().at(230, 60) == RED);
         pause(&mut sway);
-        wait_for("recording", || sway.look().at(300, 48)[1] < 70);
+        wait_for("recording", || {
+            sway.look().at(300, 48)[1] < 70 && is_dark(sway.look().at(60, 20))
+        });
         std::thread::sleep(Duration::from_millis(500));
         let output = stop(&sway, command).succeeds();
         let frames = frames(Path::new(output.trim_end()));
@@ -303,7 +309,8 @@ fn a_bar_lets_the_user_choose_the_sound() {
     let command = choose(&mut sway);
     sway.znip("record").succeeds();
     wait_for_start(&sway, 0);
-    assert_eq!(sway.look().at(330, 262), WHITE);
+    // Only the rest of the screen is darker there.
+    assert_eq!(sway.look().at(330, 262), [179; 3]);
     let output = stop(&sway, command).succeeds();
     assert!(loudness(Path::new(output.trim_end())).is_empty());
 
@@ -805,8 +812,8 @@ fn a_hotkey_hit_twice_starts_one_recording() {
         second.done().fails(1, "being selected already");
         command
     });
-    // Nothing else covers the screen.
-    assert_eq!(sway.look().at(60, 20), RED);
+    // It would be darker still if anything else covered the screen.
+    assert!(is_dark(sway.look().at(60, 20)));
     let output = stop(&sway, command).succeeds();
     assert!(!frames(Path::new(output.trim_end())).is_empty());
 }
@@ -902,7 +909,7 @@ fn cards_are_not_in_a_recording() {
         ("bottom-right", 369, WHITE, 60),
     ] {
         sway.write_config(&format!(
-            "[cards]\nposition = '{corner}'\n[recording]\ndirectory = '~/clips'\nfps = 10"
+            "[cards]\nposition = '{corner}'\n[recording]\ndirectory = '~/clips'\nfps = 10\ndim = 0"
         ));
         sway.znip("screen").succeeds();
         // In the red part of the card.
