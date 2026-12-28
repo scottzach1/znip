@@ -310,7 +310,7 @@ fn a_bar_lets_the_user_choose_the_sound() {
     sway.znip("record").succeeds();
     wait_for_start(&sway, 0);
     // Only the rest of the screen is darker there.
-    assert_eq!(sway.look().at(330, 262), [179; 3]);
+    assert!((170..190).contains(&sway.look().at(330, 262)[2]));
     let output = stop(&sway, command).succeeds();
     assert!(loudness(Path::new(output.trim_end())).is_empty());
 

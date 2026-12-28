@@ -466,12 +466,16 @@ impl Drop for CameraBox {
 impl Drop for RecordView {
     fn drop(&mut self) {
         self.lines.clear();
+        self.shades.clear();
         self.control = None;
         self.camera = None;
         self.viewport.destroy();
         self.nothing.destroy();
         self.line.destroy();
         self.paused_line.destroy();
+        if let Some(shade) = &self.shade {
+            shade.destroy();
+        }
     }
 }
 

@@ -282,6 +282,10 @@ mod tests {
         let size = |rect: &Rect| rect.width * rect.height;
         let sum: i32 = rest.iter().map(size).sum();
         assert_eq!(sum + 308 * 208, size(&MONITOR.rect()));
+        // In a corner, two sides of the frame are not on the monitor.
+        let corner = super::rest(rect(0, 0, 300, 200), MONITOR);
+        let sum: i32 = corner.iter().map(size).sum();
+        assert_eq!(sum + 304 * 204, size(&MONITOR.rect()));
         let nothing = super::rest(MONITOR.rect(), MONITOR);
         assert!(nothing.iter().all(|part| part.is_empty()));
     }
