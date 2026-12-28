@@ -70,6 +70,8 @@ At most three frames are with the worker. If `ffmpeg` cannot keep up, znip asks 
 
 `ffmpeg` makes H.264 with `libx264` on the processor. A video encoder on the graphics card would be another thing that may be missing or limited in size, and was slower in measurements (a 1080p test ran at 367 frames per second with `libx264 -preset veryfast` and at 301 with NVENC on an RTX 3080).
 
+While a recording is paused, there is no capture session, and a frame that was under way is dropped. Going on opens a new session, whose first frame is always whole and new. So nothing from the pause can be in the video, not even for one frame. The time in the video stands still until that frame is there.
+
 What is around a recording cannot be in it, as it is a part of a monitor and not of a window:
 
 - The red frame and the control are outside of the area. The control goes below, above or next to it, and is left out if there is no room.

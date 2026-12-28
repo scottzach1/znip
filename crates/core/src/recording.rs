@@ -4,15 +4,37 @@ use crate::geometry::{Point, Rect, Size};
 
 /// The control with the time, in logical pixels.
 pub const CONTROL: Size = Size {
-    width: 116,
+    width: PAUSE + 116,
     height: 32,
 };
+/// How wide the button on its left is.
+pub const PAUSE: u32 = 36;
 /// Between the area and its frame, as a scaled monitor may round either into the other.
 const GAP: i32 = 1;
 /// How thick the frame is.
 const LINE: i32 = 2;
 /// Between the area and the control.
 const SPACE: i32 = 10;
+
+/// What a click on the control does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    /// Or go on, if it is paused.
+    Pause,
+    Stop,
+}
+
+/// The button at a place on the control, if it is on it at all.
+pub fn button(x: f64, y: f64) -> Option<Button> {
+    let is_on =
+        (0.0..CONTROL.width.into()).contains(&x) && (0.0..CONTROL.height.into()).contains(&y);
+    let button = if x < PAUSE.into() {
+        Button::Pause
+    } else {
+        Button::Stop
+    };
+    is_on.then_some(button)
+}
 
 /// The video format halves the colours in both directions, so it needs even sides. At
 /// most one row and one column are left out. Nothing if that leaves none.
@@ -123,6 +145,17 @@ mod tests {
             }
         }
         assert_eq!(control(MONITOR.rect(), MONITOR), None);
+    }
+
+    #[test]
+    fn the_control_has_two_buttons() {
+        assert_eq!(button(0.0, 0.0), Some(Button::Pause));
+        assert_eq!(button(35.9, 31.9), Some(Button::Pause));
+        assert_eq!(button(36.0, 16.0), Some(Button::Stop));
+        assert_eq!(button(151.9, 16.0), Some(Button::Stop));
+        for (x, y) in [(-0.1, 16.0), (152.0, 16.0), (80.0, -0.1), (80.0, 32.0)] {
+            assert_eq!(button(x, y), None);
+        }
     }
 
     #[test]

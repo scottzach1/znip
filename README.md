@@ -34,7 +34,7 @@ It is built for keyboard-driven tiling Wayland setups, specifically [river](http
 
 **Drag and drop.** Drag a card straight into a chat client, file manager, or terminal. The target receives a PNG file (or image data) and the card closes once the drop finishes.
 
-**Screen recording.** `znip record` records the window you click or the region you drag out. Run it again, or click the red control next to the region, and the video is a card too: copy it, save it, or drag it into a chat.
+**Screen recording.** `znip record` records the window you click or the region you drag out. Pause and go on as you like. Run it again, or click the control next to the region, and the video is a card too: copy it, save it, or drag it into a chat.
 
 **Safe persistence.** Waiting captures live in `$XDG_RUNTIME_DIR` and come back if the background daemon restarts, though they are cleared on logout. Recordings wait on disk and also survive a reboot.
 
@@ -121,6 +121,10 @@ super + shift + s
 super + shift + r
 	znip record
 
+# Pause the recording, or go on
+super + shift + p
+	znip pause
+
 # Focused window, or hold ctrl to click a window
 super + {_,ctrl + }Print
 	znip window {_,--pick}
@@ -137,6 +141,7 @@ On Sway, where only screens and regions can be captured, add to your config:
 ```
 bindsym Mod4+Shift+s exec znip region
 bindsym Mod4+Shift+r exec znip record
+bindsym Mod4+Shift+p exec znip pause
 bindsym Print exec znip screen
 ```
 
@@ -152,11 +157,12 @@ Waiting cards survive a daemon restart, but are cleared when you log out, except
 
 ### Recording
 
-`znip record` lets you click a window or drag out a region while the screen goes on. A red frame and a control with the time stay around it, outside of the video. Click the control, or run `znip record` again, to stop.
+`znip record` lets you click a window or drag out a region while the screen goes on. A red frame and a control with the time stay around it, outside of the video. Click the time on the control, or run `znip record` again, to stop.
 
+- The left button of the control, or `znip pause`, pauses the recording and goes on with it. The frame is grey while it is paused, and nothing from that time is in the video.
 - The result is an MP4 file (H.264) with the mouse pointer. There is no sound yet.
 - The video shows a fixed part of the screen: if a window moves away, the recording does not follow it, and whatever covers it is recorded too.
-- If the region leaves no room for the control, such as a window that fills the screen, use the hotkey to stop.
+- If the region leaves no room for the control, such as a window that fills the screen, use the hotkeys to pause and stop.
 - **Copy** puts the file on the clipboard for chat apps, browsers and file managers. A recording cannot be edited.
 
 ### Editing a capture

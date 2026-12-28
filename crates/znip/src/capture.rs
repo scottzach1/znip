@@ -71,11 +71,13 @@ impl Capture {
         Self::new(wayland, &source, Options::empty())
     }
 
-    /// To go on with [`Self::again`]. Has the mouse pointer in it.
-    pub fn to_record(wayland: &Wayland, output: &WlOutput) -> Self {
+    /// To go on with [`Self::again`]. Has the mouse pointer in it. `spare` is as there.
+    pub fn to_record(wayland: &Wayland, output: &WlOutput, spare: Option<Pixels>) -> Self {
         let queue = &wayland.queue;
         let source = wayland.output_sources.create_source(output, queue, Silent);
-        Self::new(wayland, &source, Options::PaintCursors)
+        let mut capture = Self::new(wayland, &source, Options::PaintCursors);
+        capture.spare = spare;
+        capture
     }
 
     pub fn of_window(

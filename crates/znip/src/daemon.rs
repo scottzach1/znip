@@ -308,6 +308,10 @@ impl App {
                 self.end();
             }
             _ if self.is_ending => self.late.push(client),
+            Request::Pause => match self.pause_recording() {
+                Ok(()) => client.reply(Ok(Done::default())),
+                Err(error) => client.fail(error),
+            },
             Request::Clear => {
                 self.clear();
                 client.reply(Ok(Done::default()));

@@ -74,7 +74,7 @@ packaging/
 
 ```rust
 // core::message
-enum Request { Capture(Capture), Clear, Edited(CardId), Quit }
+enum Request { Capture(Capture), Pause, Clear, Edited(CardId), Quit }
 struct Capture { target: Target, copy: bool, save: bool }
 enum Target { Screen { output: Option<String> }, Window, Pick, Region, Select, Record }
 struct Reply { version: String, result: Result<Done, Failure> }

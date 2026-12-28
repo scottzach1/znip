@@ -193,6 +193,51 @@ fn a_click_records_where_the_window_is() {
 
 #[test]
 #[ignore = "needs sway"]
+fn nothing_from_a_pause_is_in_the_video() {
+    let mut sway = Sway::with_two_windows();
+    sway.znip("pause").fails(1, "nothing is being recorded");
+    let away = "[app_id=above] move position 0 200";
+    sway.tell(away);
+    // Once with the command, and once with the control.
+    for with_control in [false, true] {
+        let pause = |sway: &mut Sway| {
+            if with_control {
+                sway.mouse(&["move 262 176", "press", "release", "move 10 10"]);
+            } else {
+                sway.znip("pause").succeeds();
+            }
+        };
+        let command = record(&mut sway, "--save");
+        std::thread::sleep(Duration::from_millis(500));
+        pause(&mut sway);
+        // Its frame is grey meanwhile.
+        wait_for("pause", || sway.look().at(300, 48) == [170; 3]);
+        sway.tell("[app_id=above] move position 220 50");
+        std::thread::sleep(Duration::from_millis(1500));
+        sway.tell(away);
+        wait_for("red below", || sway.look().at(230, 60) == RED);
+        pause(&mut sway);
+        wait_for("recording", || sway.look().at(300, 48)[1] < 70);
+        std::thread::sleep(Duration::from_millis(500));
+        let output = stop(&sway, command).succeeds();
+        let frames = frames(Path::new(output.trim_end()));
+        // About a second, without the pause.
+        assert!((25..60).contains(&frames.len()), "{}", frames.len());
+        for frame in &frames {
+            has(frame, &[(10, 60, RED), (150, 90, GREEN)]);
+        }
+    }
+    // It can also end while it is paused.
+    let command = record(&mut sway, "--save");
+    sway.znip("pause").succeeds();
+    std::thread::sleep(Duration::from_millis(1200));
+    let output = stop(&sway, command).succeeds();
+    let frames = frames(Path::new(output.trim_end()));
+    assert!((1..30).contains(&frames.len()), "{}", frames.len());
+}
+
+#[test]
+#[ignore = "needs sway"]
 fn a_recording_waits_as_a_card() {
     let mut sway = Sway::with_window("move 10 10");
     let command = record(&mut sway, "");

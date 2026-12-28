@@ -8,7 +8,7 @@ use tiny_skia::{
 use znip_core::cards::{Action, Busy, CardId, Place, Scene, thumbnail};
 use znip_core::geometry::{self, Size};
 use znip_core::picture::Picture;
-use znip_core::recording::{self, clock};
+use znip_core::recording::{self, Button, clock};
 
 const RADIUS: f32 = 10.0;
 
@@ -115,8 +115,14 @@ fn play(target: &mut Pixmap, card: geometry::Rect, zoom: Transform) -> Option<()
     Some(())
 }
 
-/// The control of a recording: a red dot, the time, and a square to stop it.
-pub fn control(seconds: u32, is_hovered: bool, scale: u32) -> Option<Pixmap> {
+/// The control of a recording: a button to pause it or go on, and one with a dot, the time
+/// and a square to stop it.
+pub fn control(
+    seconds: u32,
+    is_paused: bool,
+    hovered: Option<Button>,
+    scale: u32,
+) -> Option<Pixmap> {
     let Size { width, height } = recording::CONTROL;
     let side = |length: u32| length.checked_mul(scale);
     let mut target = Pixmap::new(side(width)?, side(height)?)?;
@@ -127,26 +133,49 @@ pub fn control(seconds: u32, is_hovered: bool, scale: u32) -> Option<Pixmap> {
         Rect::from_xywh(0.5, 0.5, width - 1.0, height - 1.0)?,
         middle - 1.0,
     )?;
-    let grey = if is_hovered { 70 } else { 34 };
-    target.fill_path(&back, &paint(grey, 255), FillRule::Winding, zoom, None);
+    target.fill_path(&back, &paint(34, 255), FillRule::Winding, zoom, None);
+    let border = recording::PAUSE as f32;
+    if let Some(hovered) = hovered {
+        let (from, to) = match hovered {
+            Button::Pause => (0.0, border),
+            Button::Stop => (border, width),
+        };
+        let mut mask = Mask::new(target.width(), target.height())?;
+        mask.fill_path(&back, FillRule::Winding, true, zoom);
+        let part = Rect::from_ltrb(from, 0.0, to, height)?;
+        target.fill_rect(part, &paint(70, 255), zoom, Some(&mask));
+    }
     target.stroke_path(&back, &paint(255, 60), &Stroke::default(), zoom, None);
+    let line = Rect::from_xywh(border - 0.5, 7.0, 1.0, height - 14.0)?;
+    target.fill_rect(line, &paint(255, 60), zoom, None);
+
+    let white = paint(255, 255);
     let mut red = paint(0, 255);
     red.set_color(Color::from_rgba8(255, 64, 64, 255));
-    let dot = PathBuilder::from_circle(16.0, middle, 4.5)?;
-    target.fill_path(&dot, &red, FillRule::Winding, zoom, None);
+    let mut icon = PathBuilder::new();
+    let x = border / 2.0 + 1.0;
+    if is_paused {
+        icon.move_to(x - 4.0, middle - 6.0);
+        icon.line_to(x + 6.0, middle);
+        icon.line_to(x - 4.0, middle + 6.0);
+        icon.close();
+    } else {
+        icon.push_rect(Rect::from_xywh(x - 5.0, middle - 5.5, 3.5, 11.0)?);
+        icon.push_rect(Rect::from_xywh(x + 1.5, middle - 5.5, 3.5, 11.0)?);
+    }
+    target.fill_path(&icon.finish()?, &white, FillRule::Winding, zoom, None);
+
+    let dot = PathBuilder::from_circle(border + 14.0, middle, 4.5)?;
+    let color = if is_paused { paint(130, 255) } else { red };
+    target.fill_path(&dot, &color, FillRule::Winding, zoom, None);
     // In the middle between the two others, with room for ten hours.
-    time(
-        &mut target,
-        &clock(seconds),
-        (width - 8.0) / 2.0,
-        middle,
-        zoom,
-    )?;
+    let x = border + (width - border - 9.0) / 2.0;
+    time(&mut target, &clock(seconds), x, middle, zoom)?;
     let stop = rounded(
         Rect::from_xywh(width - 23.0, middle - 5.0, 10.0, 10.0)?,
         2.0,
     )?;
-    target.fill_path(&stop, &paint(255, 255), FillRule::Winding, zoom, None);
+    target.fill_path(&stop, &white, FillRule::Winding, zoom, None);
     Some(target)
 }
 

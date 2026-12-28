@@ -17,6 +17,7 @@ znip window [--pick]           capture the focused window, or click a window to 
 znip region                    select and capture a region on a frozen screen
 znip select                    click a window or drag a region on a frozen screen
 znip record                    click a window or drag a region to record; run again to stop
+znip pause                     pause the recording, or go on with it
 znip clear                     close every waiting card, discarding unsaved captures
 znip quit                      stop the background daemon (for example after updating)
 znip daemon                    run the background daemon directly (started automatically by captures)
@@ -109,10 +110,10 @@ Window capture and window picking currently require [zbspwm](https://github.com/
 - Without a supported window manager (`zbspwm`), `znip window` fails and `znip screen` requires `--output` whenever more than one monitor is connected.
 - Sandboxed applications (such as Flatpak) may not be able to open a dragged file URI from `$XDG_RUNTIME_DIR`. Applications that accept `image/png` drops still receive the image directly.
 - Chrome running under XWayland ignores dragged cards. Native Wayland Chrome and Firefox (under Wayland or XWayland) work.
-- Recordings have no sound and no camera picture, and cannot be paused.
+- Recordings have no sound and no camera picture.
 - A recording is a fixed part of one monitor. It does not follow a window that moves, and shows what covers it. If the monitor changes its size or scale, or is unplugged, the recording ends and is kept. After a change of the scale, its last picture may show the red frame.
 - While recording, cards are hidden on that monitor if they could be in the recording.
-- The control is below, above or next to the region. If there is no room for it, such as with a single window that fills the screen, run `znip record` again to stop.
+- The control is below, above or next to the region. If there is no room for it, such as with a single window that fills the screen, run `znip record` again to stop, and `znip pause` to pause.
 - `recording.fps` is about the most that a video has. It has fewer frames where nothing changes, which a few video editors do not handle well.
 - A video has an even number of pixels in both directions, so up to one row and one column at the edge are left out.
 - A recording stops when less than 1 GB is free on the disk.

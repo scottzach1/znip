@@ -12,6 +12,7 @@ usage: znip COMMAND
   select                  capture the window you click, or the part you drag over
   record                  record the window you click, or the part you drag over.
                           Run it again to stop
+  pause                   pause the recording, or go on with it
   clear                   close every card, unsaved ones too
   quit                    end the background process
   daemon                  be the background process, which captures start
@@ -46,6 +47,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
         "record" => Target::Record,
         _ => {
             let command = match command {
+                "pause" => Command::Ask(Request::Pause),
                 "clear" => Command::Ask(Request::Clear),
                 "quit" => Command::Ask(Request::Quit),
                 "daemon" => Command::Daemon,
@@ -121,6 +123,7 @@ mod tests {
 
     #[test]
     fn other_commands() {
+        assert_eq!(read("pause"), Ok(Command::Ask(Request::Pause)));
         assert_eq!(read("clear"), Ok(Command::Ask(Request::Clear)));
         assert_eq!(read("quit"), Ok(Command::Ask(Request::Quit)));
         assert_eq!(read("daemon"), Ok(Command::Daemon));

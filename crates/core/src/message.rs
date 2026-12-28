@@ -10,6 +10,8 @@ pub const MAX_BYTES: usize = 64 * 1024;
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Capture(Capture),
+    /// Pause the recording, or go on with it.
+    Pause,
     Clear,
     /// From the editor: the result for that card is there.
     Edited(CardId),
