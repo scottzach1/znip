@@ -909,7 +909,7 @@ fn cards_are_not_in_a_recording() {
         ("bottom-right", 369, WHITE, 60),
     ] {
         sway.write_config(&format!(
-            "[cards]\nposition = '{corner}'\n[recording]\ndirectory = '~/clips'\nfps = 10\ndim = 0"
+            "[cards]\nposition = '{corner}'\n[recording]\ndirectory = '~/clips'\nfps = 10\ndim = 0\nframe = 8"
         ));
         sway.znip("screen").succeeds();
         // In the red part of the card.
@@ -924,6 +924,10 @@ fn cards_are_not_in_a_recording() {
             sway.mouse(&["move 10 10"]);
             let expected = if is_visible { RED } else { below };
             assert_eq!(sway.look().at(card.0, card.1), expected, "{corner} {start}");
+            // The frame is as thick as it can be, and starts one pixel above the area.
+            let look = sway.look();
+            let is_red = |y| look.at(start + 60, y)[1].abs_diff(64) < 4;
+            assert!((191..=198).all(is_red) && !is_red(190) && !is_red(199));
             let output = stop(&sway, command).succeeds();
             assert!(output.contains("/clips/region_20"), "{output}");
             if !is_visible {

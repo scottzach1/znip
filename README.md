@@ -208,6 +208,7 @@ close_after_use = true    # after Copy, Save, or dropping it on a program
 directory = "~/Videos/Recordings"
 fps = 30                  # at most, up to 60
 dim = 30                  # how much darker the rest of the screen is, in percent, 0 for not at all
+frame = 3                 # how thick the frame around the region is, in pixels, up to 8
 ```
 
 Changes take effect on the next capture and update open cards as well. The save directory is created automatically when needed.

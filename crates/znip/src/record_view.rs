@@ -20,6 +20,7 @@ use wayland_client::protocol::wl_shm;
 use wayland_client::protocol::wl_subsurface::WlSubsurface;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use znip_core::config;
 use znip_core::geometry::{Point, Rect, Size};
 use znip_core::recording::{self, Button, Choices};
 
@@ -47,6 +48,8 @@ pub struct RecordView {
     line: WlBuffer,
     paused_line: WlBuffer,
     lines: Vec<Patch>,
+    /// How thick they are.
+    thickness: i32,
     /// Makes the rest of the monitor darker, unless the user does not want that.
     shade: Option<WlBuffer>,
     shades: Vec<Patch>,
@@ -91,7 +94,7 @@ impl RecordView {
         output: &WlOutput,
         place: &Place,
         choices: Choices,
-        dim: u32,
+        config: &config::Recording,
     ) -> Result<Self, String> {
         let viewports = wayland.viewports.as_ref();
         let viewports = viewports.ok_or("the compositor lacks wp_viewporter")?;
@@ -116,6 +119,7 @@ impl RecordView {
         layer
             .wl_surface()
             .set_input_region(Some(region.wl_region()));
+        let dim = config.dim;
         let shade = (dim > 0).then(|| pixel(wayland, [0, 0, 0, u32::MAX / 100 * dim]));
         let shade = shade.transpose()?;
         // First, as the later ones are above them.
@@ -134,6 +138,7 @@ impl RecordView {
             line,
             paused_line,
             lines,
+            thickness: config.frame.cast_signed(),
             shade,
             shades,
             control: None,
@@ -223,16 +228,20 @@ impl RecordView {
         } else {
             &self.line
         };
-        for (patch, place) in self.lines.iter_mut().zip(recording::frame(self.area)) {
+        for (patch, place) in self
+            .lines
+            .iter_mut()
+            .zip(recording::frame(self.area, self.thickness))
+        {
             patch.put(place.intersection(monitor.rect()), line);
         }
         let Some(shade) = &self.shade else {
             return;
         };
-        for (patch, place) in self
-            .shades
-            .iter_mut()
-            .zip(recording::rest(self.area, monitor))
+        for (patch, place) in
+            self.shades
+                .iter_mut()
+                .zip(recording::rest(self.area, self.thickness, monitor))
         {
             let place = if self.is_paused {
                 Rect::default()

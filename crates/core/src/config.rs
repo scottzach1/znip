@@ -49,6 +49,8 @@ pub struct Recording {
     pub fps: u32,
     /// How much darker the rest of the monitor is, in percent.
     pub dim: u32,
+    /// How thick the frame is, in logical pixels.
+    pub frame: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -86,6 +88,7 @@ impl Default for Recording {
             directory: "~/Videos/Recordings".into(),
             fps: 30,
             dim: 30,
+            frame: 3,
         }
     }
 }
@@ -117,6 +120,9 @@ impl Config {
         }
         if config.recording.dim > 90 {
             return Err("recording.dim has to be from 0 to 90".into());
+        }
+        if !(1..=8).contains(&config.recording.frame) {
+            return Err("recording.frame has to be from 1 to 8".into());
         }
         name::check(&config.save.filename).map_err(|error| format!("save.filename {error}"))?;
         if !(1..=20).contains(&config.cards.max_visible) {
@@ -188,6 +194,8 @@ mod tests {
             ("[recording]\nfps = 0", "recording.fps"),
             ("[recording]\nfps = 61", "recording.fps"),
             ("[recording]\ndim = 91", "recording.dim"),
+            ("[recording]\nframe = 0", "recording.frame"),
+            ("[recording]\nframe = 9", "recording.frame"),
             ("[cards]\nposition = 'left'", "bottom-left"),
             ("[cards]\nmax_visible = 0", "max_visible"),
             ("[cards]\ntimeout = -1", "timeout"),

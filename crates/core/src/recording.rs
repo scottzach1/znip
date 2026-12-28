@@ -14,9 +14,7 @@ pub const CONTROL: Size = Size {
 pub const PAUSE: u32 = 36;
 /// Between the area and its frame, as a scaled monitor may round either into the other.
 const GAP: i32 = 1;
-/// How thick the frame is.
-const LINE: i32 = 3;
-/// Between the area and the control.
+/// Between the area and the control. More than the thickest frame needs.
 const SPACE: i32 = 10;
 
 /// The bar where the user chooses what to record before it starts, in logical pixels.
@@ -159,19 +157,19 @@ pub fn even(area: Rect) -> Option<Rect> {
     (!area.is_empty()).then_some(area)
 }
 
-/// The lines around the area, none of them in it.
-pub fn frame(area: Rect) -> [Rect; 4] {
-    selection::edges(framed(area), LINE)
+/// The lines around the area, none of them in it, and how thick they are.
+pub fn frame(area: Rect, line: i32) -> [Rect; 4] {
+    selection::edges(framed(area, line), line)
 }
 
 /// What is around the frame on a monitor of that size.
-pub fn rest(area: Rect, monitor: Size) -> [Rect; 4] {
-    selection::around(monitor.rect(), framed(area))
+pub fn rest(area: Rect, line: i32, monitor: Size) -> [Rect; 4] {
+    selection::around(monitor.rect(), framed(area, line))
 }
 
 /// The area with its frame.
-fn framed(area: Rect) -> Rect {
-    let by = GAP + LINE;
+fn framed(area: Rect, line: i32) -> Rect {
+    let by = GAP + line;
     Rect {
         x: area.x.saturating_sub(by),
         y: area.y.saturating_sub(by),
@@ -262,7 +260,7 @@ mod tests {
             };
             assert!(place.intersection(area).is_empty(), "{area:?}: {place:?}");
             assert_eq!(place.intersection(MONITOR.rect()), place);
-            for line in frame(area) {
+            for line in frame(area, 8) {
                 assert!(line.intersection(area).is_empty());
             }
         }
@@ -272,9 +270,9 @@ mod tests {
     #[test]
     fn the_rest_starts_at_the_frame() {
         let area = rect(100, 50, 300, 200);
-        let rest = rest(area, MONITOR);
+        let rest = rest(area, 3, MONITOR);
         for part in rest {
-            for other in frame(area).into_iter().chain([area]) {
+            for other in frame(area, 3).into_iter().chain([area]) {
                 assert!(part.intersection(other).is_empty());
             }
         }
@@ -283,10 +281,10 @@ mod tests {
         let sum: i32 = rest.iter().map(size).sum();
         assert_eq!(sum + 308 * 208, size(&MONITOR.rect()));
         // In a corner, two sides of the frame are not on the monitor.
-        let corner = super::rest(rect(0, 0, 300, 200), MONITOR);
+        let corner = super::rest(rect(0, 0, 300, 200), 3, MONITOR);
         let sum: i32 = corner.iter().map(size).sum();
         assert_eq!(sum + 304 * 204, size(&MONITOR.rect()));
-        let nothing = super::rest(MONITOR.rect(), MONITOR);
+        let nothing = super::rest(MONITOR.rect(), 3, MONITOR);
         assert!(nothing.iter().all(|part| part.is_empty()));
     }
 

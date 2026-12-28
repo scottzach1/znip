@@ -59,6 +59,7 @@ close_after_use = true    # after Copy, Save, or dropping it on a program
 directory = "~/Videos/Recordings"
 fps = 30                  # at most, up to 60
 dim = 30                  # how much darker the rest of the screen is, in percent, 0 for not at all
+frame = 3                 # how thick the frame around the region is, in pixels, up to 8
 ```
 
 Validation rules:
@@ -68,6 +69,7 @@ Validation rules:
 - `recording.directory` follows the rules of `save.directory`, and recordings are named by `save.filename`.
 - `recording.fps` must be between `1` and `60`.
 - `recording.dim` must be between `0` and `90`.
+- `recording.frame` must be between `1` and `8`.
 - `cards.max_visible` must be between `1` and `20`.
 
 ## What znip does
