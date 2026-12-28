@@ -120,6 +120,10 @@ pub enum Output {
     /// A frame that the worker of a recording has read.
     Spare(Pixels),
     Recorded(Result<Recorded, String>),
+    /// The camera has a new picture.
+    Look,
+    /// It has ended by itself.
+    Dark,
 }
 
 /// A capture from before a restart.
@@ -289,8 +293,11 @@ fn receive(
 ) -> Result<(), String> {
     let token = handle.insert_source(results, |event, (), app| {
         if let channel::Event::Msg(Finished { id, result }) = event {
-            if let Some(Output::Spare(pixels)) = result {
-                return app.on_spare(id, pixels);
+            match result {
+                Some(Output::Spare(pixels)) => return app.on_spare(id, pixels),
+                Some(Output::Look) => return app.on_look(id),
+                Some(Output::Dark) => return app.on_dark(id),
+                _ => {}
             }
             match app.tasks.remove(&id) {
                 Some(task) => app.on_task(task, result),

@@ -341,8 +341,8 @@ pub fn read_choices(from: Option<&Path>) -> Choices {
 }
 
 /// Keeps that for the next recording. Losing it is no reason not to record.
-pub fn write_choices(to: Option<&Path>, choices: Choices) {
-    let text = serde_json::to_vec(&choices).unwrap_or_default();
+pub fn write_choices(to: Option<&Path>, choices: &Choices) {
+    let text = serde_json::to_vec(choices).unwrap_or_default();
     if let Some(Err(error)) = to.map(|path| fs::write(path, text)) {
         log(&format!("cannot keep what to record: {error}"));
     }

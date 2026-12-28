@@ -80,6 +80,12 @@ The programs run only from the first frame to the end. During a pause they go on
 
 What was chosen on the bar is kept in `$XDG_STATE_HOME/znip/recording.json`.
 
+### Camera
+
+The picture of a camera is a surface above the area, so the compositor puts it into the frames like everything else, and what the user sees is what is recorded. An `ffmpeg` of its own reads the camera with V4L2 and scales it to the exact size of the box. A thread keeps only the newest picture and wakes the event loop, which draws the round corners.
+
+The box is moved with a transparent surface that is as large as the area and never moves itself. Only its input region follows the box when the button is up. With a surface that moves, some compositors tell places from where it is, and others from where it was when the button went down.
+
 ### What is not in it
 
 What is around a recording cannot be in it, as it is a part of a monitor and not of a window:

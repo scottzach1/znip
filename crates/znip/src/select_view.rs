@@ -528,6 +528,28 @@ impl Patch {
         })
     }
 
+    /// The pointer goes through it except there, from the next commit of its parent.
+    pub fn hold_pointer(&self, wayland: &Wayland, part: Rect) {
+        if let Ok(region) = Region::new(&wayland.compositor) {
+            region.add(part.x, part.y, part.width, part.height);
+            self.surface.set_input_region(Some(region.wl_region()));
+            self.surface.commit();
+        }
+    }
+
+    /// Moves it below or above another one with the same parent, with its next commit.
+    pub fn put_below(&self, other: &WlSurface) {
+        self.subsurface.place_below(other);
+    }
+
+    pub fn put_above(&self, other: &WlSurface) {
+        self.subsurface.place_above(other);
+    }
+
+    pub fn is_on(&self, surface: &WlSurface) -> bool {
+        self.surface == *surface
+    }
+
     /// Shows with the next commit of its parent.
     pub fn put(&mut self, place: Rect, pixel: &WlBuffer) {
         if place == self.place && (place.is_empty() || self.pixel.as_ref() == Some(pixel)) {

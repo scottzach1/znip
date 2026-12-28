@@ -115,9 +115,9 @@ fn play(target: &mut Pixmap, card: geometry::Rect, zoom: Transform) -> Option<()
     Some(())
 }
 
-/// The bar where the user chooses what to record: a button for each sound, which is bright if
-/// that is on and crossed out if not, a red one to start, and a cross.
-pub fn bar(choices: Choices, hovered: Option<Button>, scale: u32) -> Option<Pixmap> {
+/// The bar where the user chooses what to record: a button for each sound and the camera, which is
+/// bright if that is on and crossed out if not, a red one to start, and a cross.
+pub fn bar(choices: &Choices, hovered: Option<Button>, scale: u32) -> Option<Pixmap> {
     let Size { width, height } = recording::BAR;
     let side = |length: u32| length.checked_mul(scale);
     let mut target = Pixmap::new(side(width)?, side(height)?)?;
@@ -135,6 +135,7 @@ pub fn bar(choices: Choices, hovered: Option<Button>, scale: u32) -> Option<Pixm
         let is_on = match button {
             Button::System => choices.system,
             Button::Microphone => choices.microphone,
+            Button::Camera => choices.camera.is_some(),
             _ => false,
         };
         let grey = match (is_on, hovered == Some(button)) {
@@ -207,6 +208,14 @@ fn sign(button: Button) -> Option<(Path, Option<Path>)> {
             lines.move_to(-3.5, 9.0);
             lines.line_to(3.5, 9.0);
         }
+        // A box, with the lens on its right.
+        Button::Camera => {
+            filled.push_path(&rounded(Rect::from_xywh(-10.0, -6.0, 13.0, 12.0)?, 3.0)?);
+            lines.move_to(5.5, 0.0);
+            lines.line_to(9.0, -3.5);
+            lines.line_to(9.0, 3.5);
+            lines.close();
+        }
         _ => {
             lines.move_to(-5.0, -5.0);
             lines.line_to(5.0, 5.0);
@@ -215,6 +224,54 @@ fn sign(button: Button) -> Option<(Path, Option<Path>)> {
         }
     }
     Some((lines.finish()?, filled.finish()))
+}
+
+/// A pixel of the camera's picture that the round corners or the border change.
+pub struct Edge {
+    /// Its number, row by row.
+    pub at: usize,
+    /// How much of the pixel is in the box.
+    cover: u8,
+    /// How much of the border is on it.
+    light: u8,
+}
+
+impl Edge {
+    /// Blue, green, red and opacity, which the colours are multiplied with.
+    pub fn apply(&self, pixel: [u8; 4]) -> [u8; 4] {
+        let share = |value: u16, of: u8| value * u16::from(of) / 255;
+        let mut pixel = pixel.map(|color| {
+            let color = share(color.into(), 255 - self.light) + u16::from(self.light);
+            share(color, self.cover) as u8
+        });
+        pixel[3] = self.cover;
+        pixel
+    }
+}
+
+/// All those of a picture that is `scale` times as large as `size`.
+pub fn edges(size: Size, scale: u32) -> Option<Vec<Edge>> {
+    let side = |length: u32| length.checked_mul(scale);
+    let (width, height) = (side(size.width)?, side(size.height)?);
+    let zoom = Transform::from_scale(scale as f32, scale as f32);
+    let whole = Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32)?;
+    let shape = rounded(whole, (whole.height() / 8.0).min(16.0))?;
+    let mut cover = Mask::new(width, height)?;
+    cover.fill_path(&shape, FillRule::Winding, true, zoom);
+    let mut border = Pixmap::new(width, height)?;
+    let line = Stroke {
+        // Half of it is outside.
+        width: 4.0,
+        ..Default::default()
+    };
+    border.stroke_path(&shape, &paint(255, 130), &line, zoom, None);
+    let pixels = cover.data().iter().zip(border.pixels()).enumerate();
+    let edges = pixels.map(|(at, (&cover, border))| Edge {
+        at,
+        cover,
+        light: border.alpha(),
+    });
+    Some(edges.filter(|e| e.cover < 255 || e.light > 0).collect())
 }
 
 /// The control of a recording: a button to pause it or go on, and one with a dot, the time

@@ -3,6 +3,7 @@
 // They panic if they cannot write. log.rs does not. Not in Cargo.toml, as tests may.
 #![warn(clippy::print_stderr, clippy::print_stdout)]
 
+mod camera;
 mod capture;
 mod card_view;
 mod cli;

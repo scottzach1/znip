@@ -2,7 +2,7 @@
 //! time that ends it. All of it is outside of the area, and so not in the recording. Before
 //! it starts, there is a bar in place of the control, which may be anywhere.
 
-use crate::draw;
+use crate::draw::{self, Edge};
 use crate::log::log;
 use crate::select_view::{Patch, pixel};
 use crate::wayland::{Silent, Wayland, show};
@@ -15,10 +15,11 @@ use smithay_client_toolkit::shell::wlr_layer::{
 use smithay_client_toolkit::shm::slot::SlotPool;
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_output::WlOutput;
+use wayland_client::protocol::wl_shm;
 use wayland_client::protocol::wl_subsurface::WlSubsurface;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
-use znip_core::geometry::{Rect, Size};
+use znip_core::geometry::{Point, Rect, Size};
 use znip_core::recording::{self, Button, Choices};
 
 /// Red, green, blue and opacity.
@@ -48,8 +49,26 @@ pub struct RecordView {
     control: Option<Control>,
     /// What the bar shows, until it starts.
     choices: Option<Choices>,
+    camera: Option<CameraBox>,
     seconds: u32,
     is_paused: bool,
+}
+
+/// The picture of the camera, which the user can move.
+struct CameraBox {
+    size: Size,
+    at: Point,
+    surface: WlSurface,
+    subsurface: WlSubsurface,
+    pool: SlotPool,
+    scale: u32,
+    /// What its corners and border do to a picture.
+    edges: Vec<Edge>,
+    /// Transparent, above it, and as large as the area. It gets the pointer where the picture
+    /// is. As it never moves, places on it always mean the same.
+    handle: Patch,
+    /// Where the pointer has taken it, and where the picture was then.
+    taken: Option<((f64, f64), Point)>,
 }
 
 struct Control {
@@ -105,6 +124,7 @@ impl RecordView {
             lines,
             control: None,
             choices: Some(choices),
+            camera: None,
             seconds: 0,
             is_paused: false,
         })
@@ -116,6 +136,10 @@ impl RecordView {
 
     /// Shows everything on a monitor of that size.
     pub fn configured(&mut self, wayland: &Wayland, size: Size) {
+        // It can say so again. With new surfaces, a click on an old one would be lost.
+        if self.whole == Some(size) {
+            return self.layer.commit();
+        }
         let whole = size.rect();
         self.whole = Some(size);
         self.draw_lines(whole);
@@ -125,9 +149,11 @@ impl RecordView {
         surface.attach(Some(&self.nothing), 0, 0);
         surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         surface.commit();
+        self.draw(wayland);
     }
 
-    /// Shows the bar or the control. It appears with the next commit of the layer.
+    /// Makes the bar or the control. To be drawn after the next commit of the layer, which
+    /// moves it to its place.
     fn put_control(&mut self, wayland: &Wayland) {
         let Some(size) = self.whole else {
             return;
@@ -155,7 +181,6 @@ impl RecordView {
                 pressed: None,
             })
         });
-        self.draw(wayland);
     }
 
     /// The choosing is over.
@@ -166,12 +191,13 @@ impl RecordView {
             self.draw_lines(whole.rect());
         }
         self.layer.commit();
+        self.draw(wayland);
     }
 
     /// Shows what is chosen, if that is still possible.
-    pub fn choose(&mut self, wayland: &Wayland, choices: Choices) {
+    pub fn choose(&mut self, wayland: &Wayland, choices: &Choices) {
         if self.choices.is_some() {
-            self.choices = Some(choices);
+            self.choices = Some(choices.clone());
             self.draw(wayland);
         }
     }
@@ -206,7 +232,7 @@ impl RecordView {
             return;
         };
         let scale = wayland.largest_scale();
-        let picture = match self.choices {
+        let picture = match &self.choices {
             Some(choices) => draw::bar(choices, control.hovered, scale),
             None => draw::control(self.seconds, self.is_paused, control.hovered, scale),
         };
@@ -216,6 +242,105 @@ impl RecordView {
         if let Err(error) = shown {
             log(&format!("cannot draw the control of a recording: {error}"));
         }
+    }
+
+    /// Shows a dark box for the pictures of a camera, and returns their size in pixels.
+    pub fn show_camera(&mut self, wayland: &Wayland, choices: &Choices) -> Option<Size> {
+        let size = recording::camera(self.area)?;
+        let at = recording::camera_place(self.area, size, choices.place);
+        let scale = wayland.largest_scale();
+        let pixels = Size {
+            width: size.width * scale,
+            height: size.height * scale,
+        };
+        let parent = self.layer.wl_surface();
+        let surface = wayland.compositor.create_surface(&wayland.queue);
+        // The one above it has the pointer.
+        let nothing = Region::new(&wayland.compositor).ok()?;
+        surface.set_input_region(Some(nothing.wl_region()));
+        let subsurface =
+            wayland
+                .subcompositor
+                .get_subsurface(&surface, parent, &wayland.queue, Silent);
+        subsurface.set_desync();
+        let mut camera = CameraBox {
+            size,
+            at,
+            surface,
+            subsurface,
+            pool: SlotPool::new(4, &wayland.shm).ok()?,
+            scale,
+            edges: draw::edges(size, scale)?,
+            handle: Patch::new(wayland, parent).ok()?,
+            taken: None,
+        };
+        // The bar stays above both.
+        if let Some(Control { surface, .. }) = &self.control {
+            camera.handle.put_below(surface);
+            camera.subsurface.place_below(surface);
+            camera.handle.put_above(&camera.surface);
+        }
+        camera.handle.put(self.area, &self.nothing);
+        camera.hold_pointer(wayland, self.area);
+        camera.subsurface.set_position(at.x, at.y);
+        let dark = [34, 34, 34, 0].repeat(pixels.width as usize * pixels.height as usize);
+        self.camera = Some(camera);
+        self.layer.commit();
+        self.draw_camera(&dark);
+        Some(pixels)
+    }
+
+    pub fn hide_camera(&mut self) {
+        self.camera = None;
+    }
+
+    /// Shows a picture of the size that it asked for.
+    pub fn draw_camera(&mut self, picture: &[u8]) {
+        if let Some(Err(error)) = self.camera.as_mut().map(|camera| camera.draw(picture)) {
+            log(&format!("cannot draw the camera: {error}"));
+        }
+    }
+
+    pub fn is_camera(&self, surface: &WlSurface) -> bool {
+        let camera = self.camera.as_ref();
+        camera.is_some_and(|camera| camera.handle.is_on(surface))
+    }
+
+    /// Lets the user move the picture of the camera within the area. Returns its place once
+    /// it has a new one.
+    pub fn on_camera_pointer(
+        &mut self,
+        wayland: &Wayland,
+        event: &PointerEvent,
+    ) -> Option<(u16, u16)> {
+        let camera = self.camera.as_mut()?;
+        match event.kind {
+            PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                camera.taken = Some((event.position, camera.at));
+            }
+            PointerEventKind::Motion { .. } => {
+                let ((x, y), from) = camera.taken?;
+                let moved = |now: f64, before: f64| (now - before).round() as i32;
+                let at = Point {
+                    x: from.x.saturating_add(moved(event.position.0, x)),
+                    y: from.y.saturating_add(moved(event.position.1, y)),
+                };
+                let at = recording::camera_in(self.area, camera.size, at);
+                if at != camera.at {
+                    camera.at = at;
+                    camera.subsurface.set_position(at.x, at.y);
+                    self.layer.commit();
+                }
+            }
+            PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
+                camera.taken.take()?;
+                camera.hold_pointer(wayland, self.area);
+                self.layer.commit();
+                return Some(recording::camera_share(self.area, camera.size, camera.at));
+            }
+            _ => {}
+        }
+        None
     }
 
     /// Returns the button that the user has clicked.
@@ -249,10 +374,57 @@ impl RecordView {
     }
 }
 
+impl CameraBox {
+    /// Lets the pointer take the picture where it is now, from the next commit of the layer.
+    fn hold_pointer(&self, wayland: &Wayland, area: Rect) {
+        let place = Rect {
+            x: self.at.x - area.x,
+            y: self.at.y - area.y,
+            ..self.size.rect()
+        };
+        self.handle.hold_pointer(wayland, place);
+    }
+
+    fn draw(&mut self, picture: &[u8]) -> Result<(), String> {
+        let side = |length: u32| i32::try_from(length * self.scale).unwrap_or(i32::MAX);
+        let (width, height) = (side(self.size.width), side(self.size.height));
+        let format = wl_shm::Format::Argb8888;
+        let buffer = self.pool.create_buffer(width, height, width * 4, format);
+        let (buffer, canvas) = buffer.map_err(|error| error.to_string())?;
+        // It may be a little longer, as buffers start at round places.
+        let canvas = canvas.get_mut(..picture.len());
+        let canvas = canvas.ok_or("it has another size")?;
+        canvas.copy_from_slice(picture);
+        let pixels = canvas.as_chunks_mut::<4>().0;
+        for pixel in &mut *pixels {
+            pixel[3] = 255;
+        }
+        for edge in &self.edges {
+            if let Some(pixel) = pixels.get_mut(edge.at) {
+                *pixel = edge.apply(*pixel);
+            }
+        }
+        self.surface.set_buffer_scale(side(1));
+        let attached = buffer.attach_to(&self.surface);
+        attached.map_err(|error| error.to_string())?;
+        self.surface.damage_buffer(0, 0, width, height);
+        self.surface.commit();
+        Ok(())
+    }
+}
+
+impl Drop for CameraBox {
+    fn drop(&mut self) {
+        self.subsurface.destroy();
+        self.surface.destroy();
+    }
+}
+
 impl Drop for RecordView {
     fn drop(&mut self) {
         self.lines.clear();
         self.control = None;
+        self.camera = None;
         self.viewport.destroy();
         self.nothing.destroy();
         self.line.destroy();

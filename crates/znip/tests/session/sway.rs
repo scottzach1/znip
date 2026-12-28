@@ -284,6 +284,14 @@ impl Sway {
         fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// Lets znip find something that looks like a camera, or like another part of one.
+    pub fn plug_in_camera(&self, number: u32, name: &str, index: u32) {
+        let folder = self.dir.join(format!("cameras/video{number}"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("name"), format!("{name}\n")).unwrap();
+        fs::write(folder.join("index"), format!("{index}\n")).unwrap();
+    }
+
     pub fn write_kept(&self, name: &str, text: &str) {
         fs::write(self.waiting().join(name), text).unwrap();
     }
@@ -433,6 +441,8 @@ impl Sway {
             .env("XDG_RUNTIME_DIR", &self.dir)
             .env("WAYLAND_DISPLAY", DISPLAY)
             .env_remove("WAYLAND_SOCKET")
+            // Never one of this computer.
+            .env("ZNIP_CAMERAS", self.dir.join("cameras"))
             // For the editor.
             .env("LIBGL_ALWAYS_SOFTWARE", "1")
             .env_remove("DISPLAY")

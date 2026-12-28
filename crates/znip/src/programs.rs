@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use znip_core::geometry::Size;
 
 /// Starts a daemon that outlives this command and its terminal.
 pub fn daemon(session: &Session) -> Result<Child, String> {
@@ -105,6 +106,30 @@ pub fn listener(source: &str) -> Result<Child, String> {
         .args(["-f", "pulse", "-name", "znip", "-stream_name", "Recording"])
         .args(["-sample_rate", "48000", "-channels", "2", "-i", source])
         .args(["-f", "s16le", "-flush_packets", "1", "pipe:1"])
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|error| format!("cannot start ffmpeg: {error}"))
+}
+
+/// Starts to read the pictures of a camera, as in a mirror and in this size. Four bytes for
+/// each pixel: blue, green, red and one that does not count.
+pub fn camera(device: &Path, Size { width, height }: Size) -> Result<Child, String> {
+    let filters = format!(
+        "hflip,scale={width}:{height}:force_original_aspect_ratio=increase:flags=area,\
+         crop={width}:{height}"
+    );
+    Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+        .args(["-fflags", "nobuffer", "-f", "v4l2"])
+        // Nearly all have this one, and without compressing it. Others take one like it.
+        .args(["-framerate", "30", "-video_size", "640x480", "-i"])
+        .arg(device)
+        .args(["-vf", &filters])
+        .args(["-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"])
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

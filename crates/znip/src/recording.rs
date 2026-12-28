@@ -4,6 +4,7 @@
 //! to `ffmpeg` with its time. If that cannot keep up, there is no memory left for new frames,
 //! and so the video has fewer of them, but each at the right time.
 
+use crate::camera::{self, Camera, Device};
 use crate::capture::{Capture, Pixels, Progress};
 use crate::daemon::{App, Output, Task};
 use crate::log::log;
@@ -25,6 +26,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use wayland_client::Proxy;
 use wayland_client::protocol::wl_output::WlOutput;
+use wayland_client::protocol::wl_surface::WlSurface;
 use znip_core::cards::{self, Action, CardId};
 use znip_core::geometry::{Rect, Size};
 use znip_core::matroska::{self, Track};
@@ -69,6 +71,7 @@ pub struct Recording {
     output: WlOutput,
     /// Not there while it is paused.
     capture: Option<Capture>,
+    camera: Option<Camera>,
     view: RecordView,
     /// When the user has started it.
     started: Option<Instant>,
@@ -148,6 +151,7 @@ impl App {
             place,
             rate: self.config.recording.fps,
             capture: None,
+            camera: None,
             output,
             view,
             started: None,
@@ -156,6 +160,7 @@ impl App {
             clock: clock.ok(),
             watch,
         });
+        self.show_camera(camera::devices());
     }
 
     /// Whether the user can still choose what to record.
@@ -181,9 +186,76 @@ impl App {
     fn change(&mut self, change: impl FnOnce(&mut Choices)) {
         change(&mut self.choices);
         if let Some(recording) = &mut self.recording {
-            recording.view.choose(&self.wayland, self.choices);
+            recording.view.choose(&self.wayland, &self.choices);
         }
-        store::write_choices(self.choices_file.as_deref(), self.choices);
+        store::write_choices(self.choices_file.as_deref(), &self.choices);
+    }
+
+    /// Goes on to the next camera, or to none after the last.
+    fn change_camera(&mut self) {
+        let devices = camera::devices();
+        if devices.is_empty() {
+            programs::notify("there is no camera");
+        }
+        let chosen = self.choices.camera.as_ref();
+        let chosen = devices.iter().position(|d| Some(&d.name) == chosen);
+        let next = devices.get(chosen.map_or(0, |chosen| chosen + 1));
+        let next = next.map(|device| device.name.clone());
+        self.change(|choices| choices.camera = next);
+        self.show_camera(devices);
+    }
+
+    /// Turns the chosen camera on, and all others off.
+    fn show_camera(&mut self, devices: Vec<Device>) {
+        let id = self.new_id();
+        let Some(recording) = &mut self.recording else {
+            return;
+        };
+        recording.camera = None;
+        recording.view.hide_camera();
+        let mut devices = devices.into_iter();
+        let device = devices.find(|device| self.choices.camera.as_ref() == Some(&device.name));
+        let Some(device) = device else {
+            // None was chosen, or it was unplugged since.
+            self.choices.camera = None;
+            return recording.view.choose(&self.wayland, &self.choices);
+        };
+        // Nothing if the area is too small for one.
+        if let Some(size) = recording.view.show_camera(&self.wayland, &self.choices) {
+            let camera = Camera::start(id, &device, size, &self.workers);
+            match camera {
+                Ok(camera) => recording.camera = Some(camera),
+                Err(error) => {
+                    recording.view.hide_camera();
+                    programs::notify(&format!("cannot show the camera: {error}"));
+                }
+            }
+        }
+    }
+
+    /// The camera has a new picture.
+    pub fn on_look(&mut self, id: u64) {
+        if let Some(recording) = &mut self.recording
+            && let Some(camera) = recording.camera.as_ref().filter(|camera| camera.id == id)
+            && let Some(picture) = camera.picture()
+        {
+            recording.view.draw_camera(&picture);
+        }
+    }
+
+    /// The camera has ended by itself. The user knows why already.
+    pub fn on_dark(&mut self, id: u64) {
+        let recording = self.recording.as_mut();
+        let is_it = |camera: &Camera| camera.id == id;
+        if recording.is_some_and(|r| r.camera.as_ref().is_some_and(is_it)) {
+            self.show_camera(Vec::new());
+        }
+    }
+
+    /// Whether the user can take the picture of the camera there.
+    pub fn is_camera(&self, surface: &WlSurface) -> bool {
+        let recording = self.recording.as_ref();
+        recording.is_some_and(|recording| recording.view.is_camera(surface))
     }
 
     fn begin_recording(&mut self, place: &Place) -> Result<(CardId, WlOutput, RecordView), String> {
@@ -192,7 +264,7 @@ impl App {
         let output = outputs.find(|(_, info)| info.id == place.info.id);
         let (output, _) = output.ok_or("the monitor is gone")?;
         drop(outputs);
-        let view = RecordView::new(&self.wayland, &output, place.part, self.choices)?;
+        let view = RecordView::new(&self.wayland, &output, place.part, self.choices.clone())?;
         Ok((self.new_id(), output, view))
     }
 
@@ -371,7 +443,7 @@ impl App {
         let to = encoder.stdin.take().ok_or("ffmpeg has no input")?;
         let (worker, news) = mpsc::channel();
         let clock = Clock::start();
-        let sources = sound::sources(self.choices);
+        let sources = sound::sources(&self.choices);
         let sounds = sources.len();
         let listeners = sources.into_iter().enumerate();
         let listeners = listeners.filter_map(|(number, source)| {
@@ -566,12 +638,23 @@ impl App {
             return;
         }
         let view = self.recording.as_mut().map(|r| &mut r.view);
+        if let Some(view) = view
+            && view.is_camera(&event.surface)
+        {
+            if let Some(place) = view.on_camera_pointer(&self.wayland, event) {
+                self.choices.place = Some(place);
+                store::write_choices(self.choices_file.as_deref(), &self.choices);
+            }
+            return;
+        }
+        let view = self.recording.as_mut().map(|r| &mut r.view);
         match view.and_then(|view| view.on_pointer(&self.wayland, event)) {
             Some(Button::Stop) => self.stop_recording(),
             // Fails before the first frame, when there is nothing to pause.
             Some(Button::Pause) => drop(self.pause_recording()),
             Some(Button::System) => self.change(|choices| choices.system ^= true),
             Some(Button::Microphone) => self.change(|choices| choices.microphone ^= true),
+            Some(Button::Camera) => self.change_camera(),
             Some(Button::Start) => self.start_recording(),
             Some(Button::Cancel) => self.stop_recording(),
             None => {}

@@ -20,7 +20,7 @@ const SPACE: i32 = 10;
 
 /// The bar where the user chooses what to record before it starts, in logical pixels.
 pub const BAR: Size = Size {
-    width: 208,
+    width: 256,
     height: 52,
 };
 /// Between the bar and the lower edge of the monitor.
@@ -35,25 +35,86 @@ pub enum Button {
     /// On the bar, like all that follow.
     System,
     Microphone,
+    /// The next camera, or none after the last.
+    Camera,
     Start,
     Cancel,
 }
 
 /// The buttons of the bar, with where each starts and ends.
-pub const BUTTONS: [(Button, u32, u32); 4] = [
+pub const BUTTONS: [(Button, u32, u32); 5] = [
     (Button::System, 6, 54),
     (Button::Microphone, 54, 102),
-    (Button::Start, 110, 162),
-    (Button::Cancel, 162, 202),
+    (Button::Camera, 102, 150),
+    (Button::Start, 158, 210),
+    (Button::Cancel, 210, 250),
 ];
 
 /// What to record besides the screen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Choices {
     /// What the computer plays.
     pub system: bool,
     pub microphone: bool,
+    /// The name of a camera.
+    pub camera: Option<String>,
+    /// Where its picture is in the area: how much of the free room is on its left and above
+    /// it, in thousandths. In the lower right corner until the user moves it.
+    pub place: Option<(u16, u16)>,
+}
+
+/// How large the picture of a camera is in an area, in logical pixels: a quarter of its
+/// width, within limits. Nothing if the area is too small for one.
+pub fn camera(area: Rect) -> Option<Size> {
+    let width = (area.width / 4).clamp(120, 400);
+    let width = width.min(area.width / 2).min(area.height / 3 * 2);
+    // Four by three, without a rest.
+    let width = u32::try_from(width).ok()? / 4 * 4;
+    (width >= 32).then_some(Size {
+        width,
+        height: width / 4 * 3,
+    })
+}
+
+/// The place for that picture, which is all in the area.
+pub fn camera_place(area: Rect, camera: Size, place: Option<(u16, u16)>) -> Point {
+    const SPACE: i32 = 16;
+    let (right, below) = free(area, camera);
+    let part = |free: i32, part: u16| (i64::from(free) * i64::from(part.min(1000)) / 1000) as i32;
+    let (x, y) = match place {
+        Some((x, y)) => (part(right, x), part(below, y)),
+        None => ((right - SPACE).max(0), (below - SPACE).max(0)),
+    };
+    Point {
+        x: area.x + x,
+        y: area.y + y,
+    }
+}
+
+/// The nearest place in the area where the picture can be.
+pub fn camera_in(area: Rect, camera: Size, at: Point) -> Point {
+    let (right, below) = free(area, camera);
+    Point {
+        x: at.x.clamp(area.x, area.x + right),
+        y: at.y.clamp(area.y, area.y + below),
+    }
+}
+
+/// The other way round, for another area.
+pub fn camera_share(area: Rect, camera: Size, at: Point) -> (u16, u16) {
+    let (right, below) = free(area, camera);
+    let part = |at: i32, free: i32| {
+        let part = (i64::from(at) * 1000 + i64::from(free) / 2) / i64::from(free.max(1));
+        part.clamp(0, 1000) as u16
+    };
+    (part(at.x - area.x, right), part(at.y - area.y, below))
+}
+
+/// The room that a picture leaves in an area.
+fn free(area: Rect, camera: Size) -> (i32, i32) {
+    let Rect { width, height, .. } = camera.rect();
+    ((area.width - width).max(0), (area.height - height).max(0))
 }
 
 /// The button at a place on the bar.
@@ -209,8 +270,54 @@ mod tests {
     }
 
     #[test]
+    fn the_camera_stays_in_the_area() {
+        let point = |x, y| Point { x, y };
+        for (area, width) in [
+            (rect(10, 20, 800, 600), 200),
+            (rect(0, 0, 5120, 1440), 400),
+            (rect(100, 50, 300, 200), 120),
+            (rect(100, 50, 200, 100), 64),
+        ] {
+            let camera = camera(area).unwrap();
+            assert_eq!((camera.width, camera.height), (width, width / 4 * 3));
+            let is_in = |at: Point| {
+                let place = Rect {
+                    x: at.x,
+                    y: at.y,
+                    ..camera.rect()
+                };
+                place.intersection(area) == place
+            };
+            for place in [None, Some((0, 0)), Some((1000, 1000)), Some((u16::MAX, 7))] {
+                assert!(
+                    is_in(camera_place(area, camera, place)),
+                    "{area:?} {place:?}"
+                );
+            }
+            for at in [point(-9000, 9000), point(9000, -9000), point(110, 60)] {
+                let at = camera_in(area, camera, at);
+                assert!(is_in(at));
+                // It comes back to about the same place.
+                let again = camera_share(area, camera, at);
+                let again = camera_place(area, camera, Some(again));
+                assert!(again.x.abs_diff(at.x) <= 3 && again.y.abs_diff(at.y) <= 3);
+            }
+        }
+        assert_eq!(camera(rect(0, 0, 50, 800)), None);
+        assert_eq!(camera(rect(0, 0, 800, 20)), None);
+        // As large as it can be, so there is nowhere else to go.
+        let whole = rect(5, 5, 40, 30);
+        let camera = Size {
+            width: 40,
+            height: 30,
+        };
+        assert_eq!(camera_in(whole, camera, point(90, 90)), point(5, 5));
+        assert_eq!(camera_share(whole, camera, point(5, 5)), (0, 0));
+    }
+
+    #[test]
     fn the_bar_is_at_the_bottom() {
-        assert_eq!(bar(MONITOR), Point { x: 396, y: 500 });
+        assert_eq!(bar(MONITOR), Point { x: 372, y: 500 });
         let small = Size {
             width: 100,
             height: 40,
@@ -218,9 +325,9 @@ mod tests {
         assert_eq!(bar(small), Point { x: 0, y: 0 });
         assert_eq!(bar_button(6.0, 0.0), Some(Button::System));
         assert_eq!(bar_button(54.0, 51.9), Some(Button::Microphone));
-        assert_eq!(bar_button(136.0, 20.0), Some(Button::Start));
-        assert_eq!(bar_button(201.9, 20.0), Some(Button::Cancel));
-        for (x, y) in [(5.9, 9.0), (105.0, 9.0), (202.0, 9.0), (60.0, 52.0)] {
+        assert_eq!(bar_button(184.0, 20.0), Some(Button::Start));
+        assert_eq!(bar_button(249.9, 20.0), Some(Button::Cancel));
+        for (x, y) in [(5.9, 9.0), (153.0, 9.0), (250.0, 9.0), (60.0, 52.0)] {
             assert_eq!(bar_button(x, y), None);
         }
     }

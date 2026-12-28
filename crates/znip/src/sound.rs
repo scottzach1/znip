@@ -13,7 +13,7 @@ use znip_core::recording::Choices;
 const PIECE: usize = 960;
 
 /// Where the sounds come from, as PulseAudio and PipeWire call them, and as the user does.
-pub fn sources(choices: Choices) -> Vec<(&'static str, &'static str)> {
+pub fn sources(choices: &Choices) -> Vec<(&'static str, &'static str)> {
     let system = ("@DEFAULT_MONITOR@", "the system audio");
     let microphone = ("@DEFAULT_SOURCE@", "the microphone");
     let wanted = [(choices.system, system), (choices.microphone, microphone)];

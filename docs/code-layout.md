@@ -35,7 +35,8 @@ crates/znip/src/
   capture.rs              ext-image-copy-capture-v1 sessions and shared-memory buffers
   card_view.rs            layer-shell card surfaces and pointer hit/drag tracking
   sound.rs                the clock of a recording, and the threads that listen
-  record_view.rs          bar before a recording, red frame and control around it
+  camera.rs               finding cameras, and the thread that reads their pictures
+  record_view.rs          bar before a recording, red frame, control, and camera box
   select_view.rs          frozen/live selection surfaces, stretched single-pixel patches, Escape key
   draw.rs                 tiny-skia card, button, icon, and drag-thumbnail rendering
   clipboard.rs            ext-data-control-v1 ownership and rate-limited paste workers

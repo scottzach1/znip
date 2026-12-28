@@ -11,7 +11,7 @@ use std::time::Duration;
 /// Starts to select, with the pointer in a corner.
 fn select(sway: &mut Sway, options: &str) -> Started {
     let command = sway.start_znip(&format!("record --now {options}"));
-    wait_for("dark screen", || is_dark(sway.look().at(20, 20)));
+    wait_for("dark screen", || is_dark(sway.look().at(60, 20)));
     command
 }
 
@@ -24,7 +24,7 @@ fn record(sway: &mut Sway, options: &str) -> Started {
 fn record_with(sway: &mut Sway, select: impl FnOnce(&mut Sway) -> Started) -> Started {
     let count = videos(sway).len();
     let command = select(sway);
-    wait_for("dark screen", || is_dark(sway.look().at(20, 20)));
+    wait_for("dark screen", || is_dark(sway.look().at(60, 20)));
     sway.mouse(&[
         "move 220 50",
         "press",
@@ -139,7 +139,7 @@ fn a_part_of_the_screen_becomes_a_video() {
         );
     }
     assert_eq!(look.at(320, 162), [34; 3]);
-    assert_eq!((look.at(20, 20), look.at(230, 60)), (RED, RED));
+    assert_eq!((look.at(60, 20), look.at(230, 60)), (RED, RED));
     std::thread::sleep(Duration::from_millis(1500));
     let output = stop(&sway, command).succeeds();
     assert!(output.contains("/Videos/Recordings/region_20") && output.ends_with(".mp4\n"));
@@ -181,7 +181,7 @@ fn a_click_records_where_the_window_is() {
         sway.mouse(&["move 211 110", "move 210 110"]);
         let look = sway.look();
         // The line around the window below the pointer.
-        look.at(201, 101)[2] == 255 && is_dark(look.at(20, 20))
+        look.at(201, 101)[2] == 255 && is_dark(look.at(60, 20))
     });
     sway.mouse(&["press", "release", "move 10 10"]);
     wait_for_start(&sway, 0);
@@ -243,6 +243,19 @@ fn nothing_from_a_pause_is_in_the_video() {
     assert!((1..30).contains(&frames.len()), "{}", frames.len());
 }
 
+/// Selects the usual area, and waits for the bar.
+fn choose(sway: &mut Sway) -> Started {
+    let command = sway.start_znip("record --save");
+    wait_for("dark screen", || is_dark(sway.look().at(60, 20)));
+    sway.mouse(&["move 220 50", "press", "move 300 80", "move 419 149"]);
+    sway.mouse(&["release", "move 10 10"]);
+    // The bar at the bottom, and a grey frame around the area.
+    wait_for("bar", || {
+        sway.look().at(330, 262)[0] < 50 && sway.look().at(300, 48) == [170; 3]
+    });
+    command
+}
+
 /// Lets znip hear a tone of a second, again and again, in place of what the computer plays.
 fn play_tones(sway: &Sway) {
     sway.replace_program(
@@ -250,7 +263,8 @@ fn play_tones(sway: &Sway) {
         "PATH=${PATH#*:}
         case \"$*\" in *pulse*)
             echo \"$*\" >>\"$XDG_RUNTIME_DIR/heard\"
-            exec ffmpeg -v error -re -f lavfi -i sine=440:sample_rate=48000 \\
+            case \"$*\" in *SOURCE*) tone=660;; *) tone=440;; esac
+            exec ffmpeg -v error -re -f lavfi -i sine=$tone:sample_rate=48000 \\
                 -ac 2 -f s16le -flush_packets 1 pipe:1
         esac
         exec ffmpeg \"$@\"",
@@ -277,39 +291,28 @@ fn loudness(video: &Path) -> Vec<u32> {
 fn a_bar_lets_the_user_choose_the_sound() {
     let mut sway = Sway::with_window("move 10 10");
     play_tones(&sway);
-    let ready = |sway: &mut Sway| {
-        let command = sway.start_znip("record --save");
-        wait_for("dark screen", || is_dark(sway.look().at(20, 20)));
-        sway.mouse(&["move 220 50", "press", "move 300 80", "move 419 149"]);
-        sway.mouse(&["release", "move 10 10"]);
-        // The bar at the bottom, and a grey frame around the area.
-        wait_for("bar", || {
-            sway.look().at(330, 262)[0] < 50 && sway.look().at(300, 48) == [170; 3]
-        });
-        command
-    };
     // The cross ends it before there is anything.
-    let command = ready(&mut sway);
+    let command = choose(&mut sway);
     assert!(sway.recorded_nothing());
     sway.znip("pause").fails(1, "nothing is being recorded");
-    sway.mouse(&["move 398 286", "press", "release"]);
+    sway.mouse(&["move 422 286", "press", "release"]);
     command.done().fails(3, "");
     wait_for("no bar", || sway.look().at(330, 262) == WHITE);
 
     // Without a choice there is no sound.
-    let command = ready(&mut sway);
+    let command = choose(&mut sway);
     sway.znip("record").succeeds();
     wait_for_start(&sway, 0);
     assert_eq!(sway.look().at(330, 262), WHITE);
     let output = stop(&sway, command).succeeds();
     assert!(loudness(Path::new(output.trim_end())).is_empty());
 
-    let command = ready(&mut sway);
-    let button = |sway: &Sway| sway.look().at(248, 270)[0];
+    let command = choose(&mut sway);
+    let button = |sway: &Sway| sway.look().at(205, 286)[0];
     assert!(button(&sway) < 50);
-    sway.mouse(&["move 246 286", "press", "release", "move 10 10"]);
+    sway.mouse(&["move 222 286", "press", "release", "move 10 10"]);
     wait_for("choice", || button(&sway) > 200);
-    sway.mouse(&["move 352 286", "press", "release", "move 10 10"]);
+    sway.mouse(&["move 376 286", "press", "release", "move 10 10"]);
     wait_for_start(&sway, 0);
     std::thread::sleep(Duration::from_millis(1500));
     sway.znip("pause").succeeds();
@@ -323,20 +326,26 @@ fn a_bar_lets_the_user_choose_the_sound() {
     assert!(one.len().abs_diff(length) <= 2, "{} {length}", one.len());
     assert!((28..45).contains(&length), "{length}");
     // It takes a moment to begin, and its last pieces may still be on their way.
-    let middle = &one[8..one.len() - 4];
+    let begins = one.iter().position(|&loud| loud > 2000).unwrap();
+    assert!(begins < one.len() / 2, "{one:?}");
+    let middle = &one[begins..one.len() - 4];
     assert!(middle.iter().all(|&loud| loud > 2000), "{one:?}");
 
     // The choice stays, also for another daemon, and both together are louder.
-    let command = ready(&mut sway);
-    sway.mouse(&["move 294 286", "press", "release", "move 10 10"]);
-    wait_for("choice", || sway.look().at(280, 270)[0] > 200);
+    let command = choose(&mut sway);
+    sway.mouse(&["move 270 286", "press", "release", "move 10 10"]);
+    wait_for("choice", || sway.look().at(253, 286)[0] > 200);
     sway.znip("quit").succeeds();
     command.done().fails(3, "");
     let command = record(&mut sway, "--save");
     std::thread::sleep(Duration::from_millis(1500));
     let output = stop(&sway, command).succeeds();
     let both = loudness(Path::new(output.trim_end()));
-    assert!(both.iter().max() > one.iter().max(), "{both:?} {one:?}");
+    let usual = |mut all: Vec<u32>| {
+        all.sort();
+        all[all.len() / 2]
+    };
+    assert!(usual(both) > usual(one) + 300);
     let heard = std::fs::read_to_string(sway.recordings().join("../../../../heard")).unwrap();
     let sources: Vec<_> = heard
         .lines()
@@ -375,6 +384,122 @@ fn a_recording_goes_on_without_a_microphone() {
     let video = Path::new(output.trim_end());
     assert!(!frames(video).is_empty());
     assert!(loudness(video).iter().all(|&loud| loud == 0));
+}
+
+const YELLOW: [u8; 3] = [255, 255, 0];
+const PINK: [u8; 3] = [255, 0, 255];
+
+#[test]
+#[ignore = "needs sway"]
+fn the_camera_is_in_the_video_where_the_user_puts_it() {
+    let mut sway = Sway::with_window("move 10 10");
+    sway.plug_in_camera(0, "Front", 0);
+    sway.plug_in_camera(1, "Front", 1);
+    sway.plug_in_camera(10, "Side", 0);
+    // The first one sees something pink on its left. The other one is in use.
+    sway.replace_program(
+        "ffmpeg",
+        "PATH=${PATH#*:}
+        case \"$*\" in *video10*) echo 'Device or resource busy' >&2; exit 1;;
+        *v4l2*)
+            while [ \"$1\" != -i ]; do shift; done
+            shift 2
+            exec ffmpeg -v error -re -f lavfi \\
+                -i 'color=yellow:s=640x480:r=30,format=rgb24,drawbox=w=320:c=magenta:t=fill' \"$@\"
+        esac
+        exec ffmpeg \"$@\"",
+    );
+    let command = choose(&mut sway);
+    let is_on = |sway: &Sway| sway.look().at(301, 286)[0] > 200;
+    assert!(!is_on(&sway));
+    // On, the other one, and then none.
+    let click = ["move 318 286", "press", "release", "move 10 10"];
+    sway.mouse(&click);
+    // As in a mirror, in the lower right corner, with round corners.
+    let place = |sway: &Sway, x: usize, y: usize| {
+        let look = sway.look();
+        is_near(look.at(x + 16, y + 24), YELLOW) && is_near(look.at(x + 48, y + 24), PINK)
+    };
+    wait_for("camera", || place(&sway, 340, 86));
+    assert!(is_on(&sway));
+    assert_eq!(sway.look().at(340, 86), GREEN);
+    sway.mouse(&click);
+    wait_for("notification", || {
+        sway.notifications().contains("resource busy")
+    });
+    wait_for("no camera", || {
+        !is_on(&sway) && sway.look().at(372, 110) == GREEN
+    });
+    sway.mouse(&click);
+    wait_for("camera", || place(&sway, 340, 86));
+
+    // It follows the pointer in several steps, but not out of the area.
+    sway.mouse(&["move 350 100", "press", "move 340 98", "move 320 90"]);
+    wait_for("camera", || place(&sway, 310, 76));
+    sway.mouse(&["move 100 20"]);
+    wait_for("camera", || place(&sway, 220, 50));
+    sway.mouse(&["move 330 90", "release", "move 340 91"]);
+    wait_for("camera", || place(&sway, 320, 76));
+    // It can be taken where it is now, also if the pointer has not moved since.
+    sway.mouse(&[
+        "press",
+        "move 330 81",
+        "release",
+        "press",
+        "move 340 91",
+        "release",
+    ]);
+    wait_for("camera", || place(&sway, 320, 76));
+    std::thread::sleep(Duration::from_millis(100));
+    sway.mouse(&["press", "move 341 101", "release", "move 10 10"]);
+    wait_for("camera", || place(&sway, 321, 86));
+
+    sway.mouse(&["move 376 286", "press", "release", "move 10 10"]);
+    wait_for_start(&sway, 0);
+    std::thread::sleep(Duration::from_millis(400));
+    // Also while it records.
+    sway.mouse(&[
+        "move 330 96",
+        "press",
+        "move 130 26",
+        "release",
+        "move 10 10",
+    ]);
+    wait_for("camera", || place(&sway, 220, 50));
+    std::thread::sleep(Duration::from_millis(400));
+    let output = stop(&sway, command).succeeds();
+    let frames = frames(Path::new(output.trim_end()));
+    has(
+        &frames[2],
+        &[(117, 60, YELLOW), (149, 60, PINK), (10, 20, RED)],
+    );
+    let last = &frames[frames.len() - 1];
+    has(last, &[(16, 24, YELLOW), (48, 24, PINK), (149, 60, GREEN)]);
+    wait_for("the screen as before", || sway.look().at(236, 74) == RED);
+
+    // The next one has it at the same place from the start.
+    let command = record(&mut sway, "--save");
+    wait_for("camera", || place(&sway, 220, 50));
+    stop(&sway, command).succeeds();
+    // In a larger area it is larger too.
+    let command = select(&mut sway, "");
+    sway.mouse(&["move 220 50", "press", "move 300 80", "move 419 187"]);
+    sway.mouse(&["release", "move 10 10"]);
+    wait_for("larger camera", || {
+        let look = sway.look();
+        is_near(look.at(230, 110), YELLOW) && is_near(look.at(300, 110), PINK)
+    });
+    stop(&sway, command).succeeds();
+    // Unplugged, there is none.
+    std::fs::remove_dir_all(sway.waiting().with_file_name("cameras")).unwrap();
+    let command = choose(&mut sway);
+    assert!(!is_on(&sway));
+    sway.mouse(&click);
+    wait_for("notification", || {
+        sway.notifications().contains("there is no camera")
+    });
+    sway.mouse(&["move 422 286", "press", "release"]);
+    command.done().fails(3, "");
 }
 
 #[test]
@@ -491,7 +616,7 @@ fn a_hotkey_hit_twice_starts_one_recording() {
         command
     });
     // Nothing else covers the screen.
-    assert_eq!(sway.look().at(20, 20), RED);
+    assert_eq!(sway.look().at(60, 20), RED);
     let output = stop(&sway, command).succeeds();
     assert!(!frames(Path::new(output.trim_end())).is_empty());
 }

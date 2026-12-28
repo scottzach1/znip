@@ -301,6 +301,8 @@ impl PointerHandler for App {
             {
                 let look = if is_selecting {
                     Shape::Crosshair
+                } else if self.is_camera(&event.surface) {
+                    Shape::Grab
                 } else {
                     Shape::Default
                 };

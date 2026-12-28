@@ -157,12 +157,13 @@ Waiting cards survive a daemon restart, but are cleared when you log out, except
 
 ### Recording
 
-`znip record` lets you click a window or drag out a region while the screen goes on. A bar at the bottom of the screen then has switches for the system audio and the microphone, and it keeps your last choices. Click the red button, or run `znip record` again, to start. `znip record --now` starts without the bar.
+`znip record` lets you click a window or drag out a region while the screen goes on. A bar at the bottom of the screen then has switches for the system audio, the microphone and the camera, and it keeps your last choices. Click the red button, or run `znip record` again, to start. `znip record --now` starts without the bar.
 
 A red frame and a control with the time stay around the region, outside of the video. Click the time on the control, or run `znip record` again, to stop.
 
 - The left button of the control, or `znip pause`, pauses the recording and goes on with it. The frame is grey while it is paused, and nothing from that time is in the video.
 - The result is an MP4 file (H.264) with the mouse pointer, and one sound track if you chose any sound. That comes from the default output and input of PulseAudio, or of PipeWire with `pipewire-pulse`.
+- The picture of the camera is in a box with round corners inside of the region. Drag it wherever you like in there, before or while you record. With several cameras, click the switch again for the next one.
 - The video shows a fixed part of the screen: if a window moves away, the recording does not follow it, and whatever covers it is recorded too.
 - If the region leaves no room for the control, such as a window that fills the screen, use the hotkeys to pause and stop.
 - **Copy** puts the file on the clipboard for chat apps, browsers and file managers. A recording cannot be edited.
