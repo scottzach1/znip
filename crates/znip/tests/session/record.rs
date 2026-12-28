@@ -228,9 +228,9 @@ fn the_area_can_be_moved_by_its_frame() {
 
     // Past the edge of the monitor it stays there. It can also be moved during a pause.
     sway.znip("pause").succeeds();
-    sway.mouse(&["move 237 180", "press", "move 100 170", "move 0 180"]);
+    sway.mouse(&["move 300 127", "press", "move 100 120", "move 20 127"]);
     sway.mouse(&["release", "move 10 10"]);
-    wait_for("frame", || sway.look().at(204, 180) == [170; 3]);
+    wait_for("frame", || sway.look().at(202, 180) == [170; 3]);
     sway.znip("pause").succeeds();
     std::thread::sleep(Duration::from_millis(500));
     let output = stop(&sway, command).succeeds();

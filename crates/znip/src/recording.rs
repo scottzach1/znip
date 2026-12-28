@@ -768,8 +768,10 @@ impl App {
             return;
         }
         if recording.view.is_frame(&event.surface) {
-            if let Some(area) = recording.view.on_frame_pointer(&self.wayland, event) {
-                recording.wanted = Some(area);
+            let area = recording.wanted.unwrap_or(recording.place.part);
+            let moved = recording.view.on_frame_pointer(&self.wayland, event, area);
+            if moved.is_some() {
+                recording.wanted = moved;
                 self.move_area();
             }
             return;

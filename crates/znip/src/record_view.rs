@@ -191,11 +191,17 @@ impl RecordView {
         self.layer.wl_surface() == surface
     }
 
-    /// Lets the user move the area by its frame. Returns where it should be now.
-    pub fn on_frame_pointer(&mut self, wayland: &Wayland, event: &PointerEvent) -> Option<Rect> {
+    /// Lets the user move the area by its frame. Returns where it should be now. `area` is
+    /// where it is, or is about to be.
+    pub fn on_frame_pointer(
+        &mut self,
+        wayland: &Wayland,
+        event: &PointerEvent,
+        area: Rect,
+    ) -> Option<Rect> {
         match event.kind {
             PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
-                self.taken = Some((event.position, self.area));
+                self.taken = Some((event.position, area));
             }
             PointerEventKind::Motion { .. } => {
                 let ((x, y), from) = self.taken?;
