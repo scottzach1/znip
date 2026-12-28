@@ -99,6 +99,8 @@ impl Recording {
 struct Running {
     /// After a pause it goes on with the first frame.
     clock: Clock,
+    /// When the user last went on after a pause.
+    went_on: Instant,
     /// What is heard.
     _listeners: Vec<Helper>,
     /// Of the whole monitor, in its own pixels.
@@ -425,7 +427,10 @@ impl App {
             return;
         };
         running.held -= 1;
-        running.spare.push(pixels);
+        // Each time the user goes on after a pause there may be one more.
+        if running.held + running.spare.len() < MAX_HELD {
+            running.spare.push(pixels);
+        }
         if running.is_late {
             self.next_frame();
         }
@@ -451,6 +456,7 @@ impl App {
             let spare = running.spare.pop();
             let capture = Capture::to_record(&self.wayland, &recording.output, spare);
             recording.capture = Some(capture);
+            running.went_on = Instant::now();
         }
         self.tell_recording();
         Ok(())
@@ -552,6 +558,7 @@ impl App {
         });
         Ok(Running {
             clock,
+            went_on: Instant::now(),
             _listeners: listeners,
             size,
             worker,
@@ -576,6 +583,15 @@ impl App {
                 self.fail_recording("nothing comes from the monitor. Is it on?");
             }
             return;
+        }
+        // It goes on with a frame, and a monitor that sleeps never sends one.
+        let is_stuck = self.recording.as_ref().is_some_and(|recording| {
+            let running = recording.running.as_ref();
+            recording.capture.is_some()
+                && running.is_some_and(|r| r.clock.is_paused() && r.went_on.elapsed() > PATIENCE)
+        });
+        if is_stuck && self.pause_recording().is_ok() {
+            programs::notify("the recording is still paused: nothing comes from the monitor");
         }
         self.tell_recording();
         let room = self.recordings.as_ref().map_or(Ok(()), |f| f.check_disk());

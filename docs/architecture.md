@@ -74,9 +74,9 @@ While a recording is paused, there is no capture session, and a frame that was u
 
 ### Sound
 
-Each source has an `ffmpeg` of its own that reads it through the PulseAudio protocol and writes plain samples, which a thread passes to the worker in pieces of 20 ms with the time in the video when they came. `sound.rs` puts pieces of a source one after the other as long as their times are at most 80 ms off, as those are never exact, and starts anew after a larger gap, so that two clocks cannot drift apart. It adds the sources up, and is silent where nothing came. The worker writes the sum as a second track of the same stream, 200 ms behind, so that `ffmpeg` never waits for a source that is silent or gone.
+Each source has an `ffmpeg` of its own that reads it through the PulseAudio protocol and writes plain samples, which a thread passes to the worker in pieces of 20 ms with the time in the video when they came. `sound.rs` puts pieces of a source one after the other as long as they come at most 180 ms late, as their times are never exact. After a larger gap it starts anew, and if a source is more than 40 ms off for a whole second, it is moved, so that two clocks cannot drift apart. It adds the sources up, and is silent where nothing came. The worker writes the sum as a second track of the same stream, 200 ms behind, so that `ffmpeg` never waits for a source that is silent or gone.
 
-The programs run only from the first frame to the end. During a pause they go on, but what they send is dropped.
+The programs run only from the first frame to the end. During a pause they go on, but what they send is dropped, also in the first 150 ms after it, as that may still be from the pause.
 
 What was chosen on the bar is kept in `$XDG_STATE_HOME/znip/recording.json`.
 

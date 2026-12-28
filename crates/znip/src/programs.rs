@@ -7,7 +7,7 @@ use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use znip_core::geometry::Size;
@@ -167,11 +167,14 @@ impl Helper {
             is_over: is_over.clone(),
         };
         let run = move || {
-            if read(from) || is_over.load(Ordering::Acquire) {
+            // At the same time, as the program would wait once nobody reads its errors.
+            let (is_done, said) = std::thread::scope(|scope| {
+                let said = scope.spawn(|| end_of(errors));
+                (read(from), said.join().unwrap_or_default())
+            });
+            if is_done {
                 return;
             }
-            let mut said = Vec::new();
-            let _ = errors.take(64 * 1024).read_to_end(&mut said);
             let last = last_line(&said).unwrap_or_else(|| "it has ended".into());
             if !is_over.load(Ordering::Acquire) {
                 fail(&last.chars().take(300).collect::<String>());
@@ -213,15 +216,7 @@ pub fn wait_for_encoder(encoder: Child) -> Result<(), String> {
 }
 
 fn wait(mut program: Child, good: &[i32]) -> Result<(), String> {
-    let mut said = Vec::new();
-    if let Some(mut stderr) = program.stderr.take() {
-        let mut part = [0; 4096];
-        while let Ok(length @ 1..) = stderr.read(&mut part) {
-            said.extend_from_slice(&part[..length]);
-            // Only the end counts, and there is no limit to it all.
-            said.drain(..said.len().saturating_sub(part.len()));
-        }
-    }
+    let said = program.stderr.take().map(end_of).unwrap_or_default();
     #[expect(clippy::disallowed_methods, reason = "it has its own thread")]
     let ended = program.wait().map_err(|error| error.to_string())?;
     if ended.code().is_some_and(|code| good.contains(&code)) {
@@ -229,6 +224,17 @@ fn wait(mut program: Child, good: &[i32]) -> Result<(), String> {
     }
     let last = last_line(&said).unwrap_or_else(|| ended.to_string());
     Err(last.chars().take(300).collect())
+}
+
+/// Reads all that a program says, and returns the end of it. There is no limit to it all.
+fn end_of(mut stderr: ChildStderr) -> Vec<u8> {
+    let mut said = Vec::new();
+    let mut part = [0; 4096];
+    while let Ok(length @ 1..) = stderr.read(&mut part) {
+        said.extend_from_slice(&part[..length]);
+        said.drain(..said.len().saturating_sub(part.len()));
+    }
+    said
 }
 
 /// Shows a failure in a notification.

@@ -5,9 +5,13 @@ use std::collections::VecDeque;
 /// Pairs of samples, for left and right, in a millisecond.
 pub const RATE: u64 = 48;
 
-/// How far a piece may be from where the one before it ended, in pairs of samples. The time
-/// that it comes is never exact, and moving it for that could be heard.
-const TOLERANCE: u64 = 80 * RATE;
+/// How late a piece may come, after others were on time. What comes with it is not lost then.
+const LATE: u64 = 180 * RATE;
+/// How early, in the same way. Some send a lot at the start.
+const EARLY: u64 = 80 * RATE;
+/// How far a source may be from the time for a whole second. Its clock is never exact, and
+/// moving it can be heard.
+const DRIFT: i64 = 40 * RATE as i64;
 
 /// How much may be ahead of what was taken, in pairs of samples. More is a mistake.
 const MAX_AHEAD: u64 = 60_000 * RATE;
@@ -17,8 +21,20 @@ pub struct Mixer {
     taken: u64,
     /// The sums of those after that.
     ahead: VecDeque<[i32; 2]>,
-    /// Where the next piece of each source goes, once it has sent one.
-    next: Vec<Option<u64>>,
+    sources: Vec<Option<Source>>,
+}
+
+/// One that has sent something since the last pause.
+#[derive(Clone)]
+struct Source {
+    /// Where its next piece goes.
+    next: u64,
+    /// How late its pieces came at least, in the second under way.
+    least: i64,
+    /// When that second began.
+    since: u64,
+    /// How much to leave out, as it was early all the time.
+    extra: u64,
 }
 
 impl Mixer {
@@ -26,27 +42,51 @@ impl Mixer {
         Self {
             taken: 0,
             ahead: VecDeque::new(),
-            next: vec![None; sources],
+            sources: vec![None; sources],
         }
     }
 
     /// Adds what a source has sent until this time.
     pub fn add(&mut self, source: usize, milliseconds: u64, samples: &[[i16; 2]]) {
-        let Some(next) = self.next.get_mut(source) else {
+        let Some(source) = self.sources.get_mut(source) else {
             return;
         };
         let length = samples.len() as u64;
         let heard = milliseconds.saturating_mul(RATE).saturating_sub(length);
-        // More than time has passed for, as some send at the start. It would sound twice.
-        if next.is_some_and(|next| next > heard.saturating_add(TOLERANCE)) {
+        if heard > self.taken.saturating_add(MAX_AHEAD) {
             return;
         }
-        let close = next.filter(|next| next.abs_diff(heard) <= TOLERANCE);
-        let start = close.unwrap_or(heard);
-        if start.saturating_add(length) > self.taken.saturating_add(MAX_AHEAD) {
+        // More than time has passed for would sound twice.
+        let is_early = |source: &Source| source.next > heard + EARLY;
+        if source.as_ref().is_some_and(is_early) {
             return;
         }
-        *next = Some(start + length);
+        let close = source.take().filter(|source| heard <= source.next + LATE);
+        let mut now = close.unwrap_or(Source {
+            next: heard,
+            least: i64::MAX,
+            since: heard,
+            extra: 0,
+        });
+        now.least = now.least.min(heard as i64 - now.next as i64);
+        if heard >= now.since + 1000 * RATE {
+            // All of that second was late or early, so this is no accident.
+            if now.least > DRIFT {
+                now.next += now.least.unsigned_abs();
+            } else if now.least < -DRIFT {
+                // Moving it back would let it sound twice.
+                now.extra = now.least.unsigned_abs();
+            }
+            (now.least, now.since) = (i64::MAX, heard);
+        }
+        if now.extra > 0 {
+            now.extra = now.extra.saturating_sub(length);
+            *source = Some(now);
+            return;
+        }
+        let start = now.next;
+        now.next += length;
+        *source = Some(now);
         // Too late for what was taken already.
         let late = self.taken.saturating_sub(start);
         let at = start.saturating_sub(self.taken) as usize;
@@ -63,7 +103,7 @@ impl Mixer {
 
     /// The next piece of each source has nothing to do with the last.
     pub fn pause(&mut self) {
-        self.next.fill(None);
+        self.sources.fill(None);
     }
 
     /// Takes what comes before this time, as bytes, and tells at which it starts. It is
@@ -134,6 +174,37 @@ mod tests {
         assert_eq!((start, samples.len()), (1000, 1020 * 96));
         assert!(samples[..1000 * 96].iter().all(|&sample| sample == 0));
         assert!(samples[1000 * 96..].iter().all(|&sample| sample != 0));
+    }
+
+    #[test]
+    fn a_short_wait_loses_nothing() {
+        let mut mixer = Mixer::new(1);
+        for count in 1..=100_u64 {
+            // For a moment nothing comes, and then all of it at once.
+            let time = if (40..48).contains(&count) { 48 } else { count };
+            mixer.add(0, time * 20, &piece(20, 7));
+        }
+        let (_, bytes) = mixer.take(2000).unwrap();
+        assert!(samples(&bytes).iter().all(|&sample| sample.abs() == 7));
+    }
+
+    #[test]
+    fn a_source_with_another_clock_stays_close() {
+        // A piece is 20 milliseconds long, but comes every 19 or 21.
+        for every in [19, 21_u64] {
+            let mut mixer = Mixer::new(1);
+            let mut loudest = 0;
+            for count in 1..=2000 {
+                mixer.add(0, count * every, &piece(20, 7));
+                let source = mixer.sources[0].as_ref().unwrap();
+                let off = (count * every * RATE).abs_diff(source.next);
+                assert!(off <= 110 * RATE, "{every} {count} {off}");
+                let taken = mixer.take((count * every).saturating_sub(200));
+                let taken = taken.map(|(_, bytes)| samples(&bytes));
+                loudest = loudest.max(taken.into_iter().flatten().max().unwrap_or(0));
+            }
+            assert_eq!(loudest, 7);
+        }
     }
 
     #[test]

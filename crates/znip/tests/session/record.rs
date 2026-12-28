@@ -329,7 +329,11 @@ fn a_bar_lets_the_user_choose_the_sound() {
     let begins = one.iter().position(|&loud| loud > 2000).unwrap();
     assert!(begins < one.len() / 2, "{one:?}");
     let middle = &one[begins..one.len() - 4];
-    assert!(middle.iter().all(|&loud| loud > 2000), "{one:?}");
+    // Only the first moment after the pause is silent.
+    let silent = middle.iter().filter(|&&loud| loud < 2000).count();
+    assert!(silent <= 2, "{one:?}");
+    // Nothing of it is there twice.
+    assert!(middle.iter().all(|&loud| loud < 4000), "{one:?}");
 
     // The choice stays, also for another daemon, and both together are louder.
     let command = choose(&mut sway);

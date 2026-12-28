@@ -16,7 +16,7 @@ const PIECE: Duration = Duration::from_millis(20);
 const BYTES: usize = 20 * RATE as usize * 4;
 /// How long a sound may take from the microphone to here. After a pause, what comes earlier
 /// than that could still be from the pause.
-const ON_ITS_WAY: Duration = Duration::from_millis(60);
+const ON_ITS_WAY: Duration = Duration::from_millis(150);
 
 /// Where the sounds come from, as PulseAudio and PipeWire call them, and as the user does.
 pub fn sources(choices: &Choices) -> Vec<(&'static str, &'static str)> {
