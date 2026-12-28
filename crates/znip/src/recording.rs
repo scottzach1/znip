@@ -75,6 +75,8 @@ pub struct Recording {
     capture: Option<Capture>,
     camera: Option<Camera>,
     view: RecordView,
+    /// Where the user has moved the area, until that can be shown.
+    wanted: Option<Rect>,
     /// When the user has started it.
     started: Option<Instant>,
     /// For the camera, before the first frame.
@@ -105,6 +107,8 @@ struct Running {
     _listeners: Vec<Helper>,
     /// Of the whole monitor, in its own pixels.
     size: Size,
+    /// What of that is in the video.
+    part: Rect,
     worker: Sender<News>,
     /// How many frames the worker has.
     held: usize,
@@ -115,7 +119,8 @@ struct Running {
 
 /// What the worker hears about, with the time in the video.
 enum News {
-    Frame(Pixels, Duration),
+    /// Of the monitor, and the part of it that belongs into the video.
+    Frame(Pixels, Rect, Duration),
     /// What one of the sources has sent until that time.
     Sound(usize, Duration, Vec<[i16; 2]>),
     /// Nothing comes until the next frame.
@@ -160,6 +165,7 @@ impl App {
             camera: None,
             output,
             view,
+            wanted: None,
             started: None,
             is_waiting: false,
             running: None,
@@ -309,6 +315,12 @@ impl App {
         recording.is_some_and(|recording| recording.view.is_camera(surface))
     }
 
+    /// Whether the user can take the frame there, to move the area.
+    pub fn is_frame(&self, surface: &WlSurface) -> bool {
+        let recording = self.recording.as_ref();
+        recording.is_some_and(|recording| recording.view.is_frame(surface))
+    }
+
     fn begin_recording(&mut self, place: &Place) -> Result<(CardId, WlOutput, RecordView), String> {
         self.check_recordings()?;
         let mut outputs = self.wayland.outputs();
@@ -351,6 +363,7 @@ impl App {
                 if let Err(error) = self.on_frame(pixels) {
                     self.fail_recording(&error);
                 }
+                self.move_area();
             }
             // What there is until now is worth keeping.
             Progress::Failed(error) if recording.running.is_some() => {
@@ -359,6 +372,33 @@ impl App {
             }
             Progress::Failed(error) => self.fail_recording(&error),
         }
+    }
+
+    /// Moves the area to where the user wants it. Not while a frame is under way, as nobody
+    /// could tell whether it shows the screen before or after that, and so which part of it
+    /// is the area. What is around the area would then be in the video.
+    fn move_area(&mut self) {
+        let Some(recording) = &mut self.recording else {
+            return;
+        };
+        let Some(area) = recording.wanted else {
+            return;
+        };
+        if recording.capture.as_ref().is_some_and(Capture::is_busy) {
+            return recording.view.nudge();
+        }
+        recording.wanted = None;
+        if area == recording.place.part {
+            return;
+        }
+        recording.view.move_to(&self.wayland, area);
+        recording.place.part = area;
+        if let Some(running) = &mut recording.running {
+            let surface = recording.place.surface;
+            running.part = recording::follow(running.part, area, surface, running.size);
+        }
+        // Hides cards that would be in it, before the next frame.
+        self.refresh();
     }
 
     fn on_frame(&mut self, pixels: Pixels) -> Result<(), String> {
@@ -390,7 +430,7 @@ impl App {
             // Fails only if the worker is about to say why it has ended.
             let _ = running
                 .worker
-                .send(News::Frame(pixels, running.clock.length()));
+                .send(News::Frame(pixels, running.part, running.clock.length()));
         }
         let pause = Duration::from_secs(1) / recording.rate;
         let timer = Timer::from_duration(pause.saturating_sub(EARLY));
@@ -459,6 +499,7 @@ impl App {
             recording.capture = Some(capture);
             running.went_on = Instant::now();
         }
+        self.move_area();
         self.tell_recording();
         Ok(())
     }
@@ -514,7 +555,6 @@ impl App {
             let writer = Writer {
                 news,
                 to,
-                part,
                 rate,
                 sounds,
             };
@@ -562,6 +602,7 @@ impl App {
             went_on: Instant::now(),
             _listeners: listeners,
             size,
+            part,
             worker,
             held: 0,
             spare: Vec::new(),
@@ -712,7 +753,7 @@ impl App {
         }
     }
 
-    /// Follows the pointer on the bar, the control and the camera.
+    /// Follows the pointer on the bar, the control, the frame and the camera.
     pub fn on_record_pointer(&mut self, event: &PointerEvent) {
         if !event.surface.is_alive() {
             return;
@@ -723,6 +764,13 @@ impl App {
         if recording.view.is_camera(&event.surface) {
             if let Some(place) = recording.view.on_camera_pointer(&self.wayland, event) {
                 self.change(|choices| choices.place = Some(place));
+            }
+            return;
+        }
+        if recording.view.is_frame(&event.surface) {
+            if let Some(area) = recording.view.on_frame_pointer(&self.wayland, event) {
+                recording.wanted = Some(area);
+                self.move_area();
             }
             return;
         }
@@ -753,7 +801,6 @@ impl App {
 struct Writer {
     news: Receiver<News>,
     to: ChildStdin,
-    part: Rect,
     rate: u32,
     /// How many sources send what they hear.
     sounds: usize,
@@ -768,14 +815,14 @@ impl Writer {
     ) -> Result<(u64, T), String> {
         let first = loop {
             match self.news.recv() {
-                Ok(News::Frame(pixels, _)) => break pixels,
+                Ok(News::Frame(pixels, part, _)) => break (pixels, part),
                 // It is on its way from the event loop.
                 Ok(News::Sound(..)) => {}
                 _ => return Err("nothing was recorded".into()),
             }
         };
-        let read = |mut pixels: Pixels| {
-            let picture = pixels.read_part(self.part);
+        let read = |(mut pixels, part): (Pixels, Rect)| {
+            let picture = pixels.read_part(part);
             give_back(pixels);
             picture
         };
@@ -819,8 +866,8 @@ impl Writer {
             let is_end = matches!(news, Ok(News::End(_)) | Err(RecvTimeoutError::Disconnected));
             is_paused = matches!(news, Ok(News::Pause(_)));
             let at = match news {
-                Ok(News::Frame(pixels, at)) => {
-                    picture = read(pixels)?;
+                Ok(News::Frame(pixels, part, at)) => {
+                    picture = read((pixels, part))?;
                     at
                 }
                 Ok(News::Pause(at) | News::End(at)) => at,

@@ -106,6 +106,11 @@ impl Capture {
         }
     }
 
+    /// Whether a frame is under way, which shows the screen as it is now or a little later.
+    pub fn is_busy(&self) -> bool {
+        self.frame.is_some()
+    }
+
     /// Captures another frame, once something has changed. `spare` is an earlier one that
     /// nobody needs any more.
     pub fn again(&mut self, wayland: &Wayland, spare: Option<Pixels>) -> Progress {
