@@ -28,7 +28,18 @@ pub fn devices() -> Vec<Device> {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let mut found: Vec<_> = entries.filter_map(|entry| device(&entry.path())).collect();
     found.sort_by_key(|(number, _)| *number);
-    found.into_iter().map(|(_, device)| device).collect()
+    let mut devices: Vec<Device> = Vec::new();
+    for (_, mut device) in found {
+        // Some have the same name, such as two of a kind.
+        let name = device.name.clone();
+        let mut count = 1;
+        while devices.iter().any(|other| other.name == device.name) {
+            count += 1;
+            device.name = format!("{name} {count}");
+        }
+        devices.push(device);
+    }
+    devices
 }
 
 fn device(folder: &Path) -> Option<(u32, Device)> {

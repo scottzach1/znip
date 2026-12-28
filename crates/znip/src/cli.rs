@@ -12,7 +12,8 @@ usage: znip COMMAND
   select                  capture the window you click, or the part you drag over
   record [--now]          record the window you click, or the part you drag over.
                           Run it again to start, and to stop. With --now it
-                          starts at once, with the sound of the last time
+                          starts at once, with the sound and the camera of
+                          the last time
   pause                   pause the recording, or go on with it
   clear                   close every card, unsaved ones too
   quit                    end the background process

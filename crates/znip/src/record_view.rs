@@ -1,10 +1,11 @@
 //! What shows that something is recorded: a frame around the area, and a control with the
-//! time that ends it. All of it is outside of the area, and so not in the recording. Before
-//! it starts, there is a bar in place of the control, which may be anywhere.
+//! time that ends it. Both are outside of the area, and so not in the recording. Before it
+//! starts, there is a bar in place of the control, which may be anywhere. The picture of the
+//! camera is inside, and so in the recording.
 
 use crate::draw::{self, Edge};
 use crate::log::log;
-use crate::select_view::{Patch, pixel};
+use crate::select_view::{Patch, Place, pixel};
 use crate::wayland::{Silent, Wayland, show};
 use smithay_client_toolkit::compositor::Region;
 use smithay_client_toolkit::seat::pointer::{BTN_LEFT, PointerEvent, PointerEventKind};
@@ -35,6 +36,8 @@ const GREY: [u32; 4] = [
 /// Dropping it takes everything off the screen.
 pub struct RecordView {
     area: Rect,
+    /// Of the monitor.
+    scale: u32,
     /// The monitor, once its size is known.
     whole: Option<Size>,
     /// As large as the monitor, and transparent.
@@ -83,7 +86,7 @@ impl RecordView {
     pub fn new(
         wayland: &Wayland,
         output: &WlOutput,
-        area: Rect,
+        place: &Place,
         choices: Choices,
     ) -> Result<Self, String> {
         let viewports = wayland.viewports.as_ref();
@@ -114,7 +117,8 @@ impl RecordView {
         // The compositor answers with the size.
         layer.commit();
         Ok(Self {
-            area,
+            area: place.part,
+            scale: place.info.scale_factor.clamp(1, 4).unsigned_abs(),
             whole: None,
             layer,
             viewport,
@@ -149,7 +153,7 @@ impl RecordView {
         surface.attach(Some(&self.nothing), 0, 0);
         surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         surface.commit();
-        self.draw(wayland);
+        self.draw();
     }
 
     /// Makes the bar or the control. To be drawn after the next commit of the layer, which
@@ -191,14 +195,14 @@ impl RecordView {
             self.draw_lines(whole.rect());
         }
         self.layer.commit();
-        self.draw(wayland);
+        self.draw();
     }
 
     /// Shows what is chosen, if that is still possible.
-    pub fn choose(&mut self, wayland: &Wayland, choices: &Choices) {
+    pub fn choose(&mut self, choices: Choices) {
         if self.choices.is_some() {
-            self.choices = Some(choices.clone());
-            self.draw(wayland);
+            self.choices = Some(choices);
+            self.draw();
         }
     }
 
@@ -214,24 +218,24 @@ impl RecordView {
     }
 
     /// Shows how long the video is, and whether it is paused.
-    pub fn tell(&mut self, wayland: &Wayland, seconds: u32, is_paused: bool) {
+    pub fn tell(&mut self, seconds: u32, is_paused: bool) {
         if (self.seconds, self.is_paused) == (seconds, is_paused) {
             return;
         }
         let is_other = self.is_paused != is_paused;
         (self.seconds, self.is_paused) = (seconds, is_paused);
-        self.draw(wayland);
+        self.draw();
         if is_other && let Some(whole) = self.whole {
             self.draw_lines(whole.rect());
             self.layer.commit();
         }
     }
 
-    fn draw(&mut self, wayland: &Wayland) {
+    fn draw(&mut self) {
         let Some(control) = &mut self.control else {
             return;
         };
-        let scale = wayland.largest_scale();
+        let scale = self.scale;
         let picture = match &self.choices {
             Some(choices) => draw::bar(choices, control.hovered, scale),
             None => draw::control(self.seconds, self.is_paused, control.hovered, scale),
@@ -247,8 +251,8 @@ impl RecordView {
     /// Shows a dark box for the pictures of a camera, and returns their size in pixels.
     pub fn show_camera(&mut self, wayland: &Wayland, choices: &Choices) -> Option<Size> {
         let size = recording::camera(self.area)?;
+        let scale = self.scale;
         let at = recording::camera_place(self.area, size, choices.place);
-        let scale = wayland.largest_scale();
         let pixels = Size {
             width: size.width * scale,
             height: size.height * scale,
@@ -288,6 +292,11 @@ impl RecordView {
         self.layer.commit();
         self.draw_camera(&dark);
         Some(pixels)
+    }
+
+    /// Whether the area is large enough for a camera.
+    pub fn has_room(&self) -> bool {
+        recording::camera(self.area).is_some()
     }
 
     pub fn hide_camera(&mut self) {
@@ -333,18 +342,26 @@ impl RecordView {
                 }
             }
             PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
-                camera.taken.take()?;
-                camera.hold_pointer(wayland, self.area);
-                self.layer.commit();
-                return Some(recording::camera_share(self.area, camera.size, camera.at));
+                return self.let_go(wayland);
             }
+            // Something else has taken the pointer, such as a lock screen.
+            PointerEventKind::Leave { .. } => return self.let_go(wayland),
             _ => {}
         }
         None
     }
 
+    /// Leaves the camera where it is now. Returns its place if the user was moving it.
+    pub fn let_go(&mut self, wayland: &Wayland) -> Option<(u16, u16)> {
+        let camera = self.camera.as_mut()?;
+        camera.taken.take()?;
+        camera.hold_pointer(wayland, self.area);
+        self.layer.commit();
+        Some(recording::camera_share(self.area, camera.size, camera.at))
+    }
+
     /// Returns the button that the user has clicked.
-    pub fn on_pointer(&mut self, wayland: &Wayland, event: &PointerEvent) -> Option<Button> {
+    pub fn on_pointer(&mut self, event: &PointerEvent) -> Option<Button> {
         let control = self.control.as_mut();
         let control = control.filter(|control| control.surface == event.surface)?;
         // While a button is held, the pointer may be anywhere.
@@ -368,7 +385,7 @@ impl RecordView {
         }
         if control.hovered != hovered {
             control.hovered = hovered;
-            self.draw(wayland);
+            self.draw();
         }
         clicked
     }

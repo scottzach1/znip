@@ -93,6 +93,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_stream_with_sound_has_a_second_track() {
+        let size = Size {
+            width: 4,
+            height: 2,
+        };
+        let count = |has_sound, what: &[u8]| {
+            let stream = start(size, 0, has_sound);
+            stream
+                .windows(what.len())
+                .filter(|part| *part == what)
+                .count()
+        };
+        assert_eq!(
+            [
+                count(false, b"V_UNCOMPRESSED"),
+                count(true, b"V_UNCOMPRESSED")
+            ],
+            [1; 2]
+        );
+        assert_eq!(
+            [
+                count(false, b"A_PCM/INT/LIT"),
+                count(true, b"A_PCM/INT/LIT")
+            ],
+            [0, 1]
+        );
+        assert_eq!(count(true, &48000_f64.to_be_bytes()), 1);
+        let block = |track| before(track, 0, 0)[26 + 12];
+        assert_eq!([block(Track::Video), block(Track::Sound)], [0x81, 0x82]);
+    }
+
+    #[test]
     fn lengths_include_all_that_follows() {
         let start = before(Track::Video, 1500, 6);
         let (cluster, inner) = start.split_at(12);

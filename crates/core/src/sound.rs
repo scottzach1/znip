@@ -104,7 +104,7 @@ mod tests {
         mixer.add(0, 40, &piece(20, 30_000));
         mixer.add(1, 30, &piece(10, 30_000));
         let (start, bytes) = mixer.take(40).unwrap();
-        let samples = samples(&bytes);
+        let samples = self::samples(&bytes);
         assert_eq!((start, samples.len()), (0, 40 * 48 * 2));
         let at = |time: usize| [samples[time * 96], samples[time * 96 + 1]];
         // The first piece of a source is where it was heard.
@@ -114,8 +114,8 @@ mod tests {
         assert_eq!(at(35), [30_000, -30_000]);
         mixer.add(0, 60, &piece(20, i16::MAX));
         mixer.add(1, 160, &piece(120, i16::MAX));
-        let (_, bytes) = mixer.take(50).unwrap();
-        assert_eq!(super::tests::samples(&bytes)[..2], [i16::MAX, i16::MIN]);
+        let samples = self::samples(&mixer.take(50).unwrap().1);
+        assert_eq!(samples[..2], [i16::MAX, i16::MIN]);
     }
 
     #[test]
@@ -167,6 +167,8 @@ mod tests {
         mixer.add(0, 510, &piece(20, 7));
         mixer.add(0, u64::MAX, &piece(20, 7));
         mixer.add(5, 510, &piece(20, 7));
+        mixer.pause();
+        mixer.add(0, 400, &piece(20, 7));
         let (start, bytes) = mixer.take(520).unwrap();
         let samples = samples(&bytes);
         assert_eq!(start, 500);

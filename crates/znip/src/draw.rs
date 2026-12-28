@@ -1,4 +1,4 @@
-//! Drawing the cards.
+//! Drawing the cards, and the bar, control and camera of a recording.
 
 use std::collections::HashMap;
 use tiny_skia::{
@@ -124,11 +124,10 @@ pub fn bar(choices: &Choices, hovered: Option<Button>, scale: u32) -> Option<Pix
     let zoom = Transform::from_scale(scale as f32, scale as f32);
     let (width, height) = (width as f32, height as f32);
     let back = rounded(Rect::from_xywh(0.5, 0.5, width - 1.0, height - 1.0)?, 14.0)?;
-    target.fill_path(&back, &paint(34, 245), FillRule::Winding, zoom, None);
+    target.fill_path(&back, &paint(34, 255), FillRule::Winding, zoom, None);
     target.stroke_path(&back, &paint(255, 60), &Stroke::default(), zoom, None);
     let middle = height / 2.0;
-    let mut red = paint(0, 255);
-    red.set_color(Color::from_rgba8(255, 64, 64, 255));
+    let red = red();
     for (button, from, to) in recording::BUTTONS {
         let (from, to) = (from as f32, to as f32);
         let place = Rect::from_ltrb(from + 2.0, 6.0, to - 2.0, height - 6.0)?;
@@ -309,8 +308,7 @@ pub fn control(
     target.fill_rect(line, &paint(255, 60), zoom, None);
 
     let white = paint(255, 255);
-    let mut red = paint(0, 255);
-    red.set_color(Color::from_rgba8(255, 64, 64, 255));
+    let red = red();
     let mut icon = PathBuilder::new();
     let x = border / 2.0 + 1.0;
     if is_paused {
@@ -587,6 +585,12 @@ fn rounded(rect: Rect, radius: f32) -> Option<Path> {
     path.quad_to(left, top, left + radius, top);
     path.close();
     path.finish()
+}
+
+fn red() -> Paint<'static> {
+    let mut paint = paint(0, 255);
+    paint.set_color(Color::from_rgba8(255, 64, 64, 255));
+    paint
 }
 
 /// A grey, from 0 for black to 255 for white.

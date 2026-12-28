@@ -61,7 +61,7 @@ pub struct Wayland {
     pub compositor: CompositorState,
     pub layers: LayerShell,
     pub subcompositor: WlSubcompositor,
-    /// This and `pixels` are only needed to select.
+    /// This and `pixels` are only needed to select and to record.
     pub viewports: Option<WpViewporter>,
     pub pixels: Option<WpSinglePixelBufferManagerV1>,
     /// Without it the pointer keeps the look that it had before.
@@ -215,6 +215,7 @@ impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         self.view.closed(layer);
         self.on_select_closed(layer);
+        self.on_record_closed(layer);
     }
     fn configure(
         &mut self,
@@ -272,6 +273,7 @@ impl SeatHandler for App {
             }
             pointer.release();
             self.view.pointer_gone();
+            self.on_pointer_gone();
         }
     }
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {

@@ -536,6 +536,22 @@ impl Sway {
         }
     }
 
+    /// The programs that have a camera or a microphone open for the daemon.
+    pub fn helpers(&self) -> Vec<String> {
+        let ours = format!("XDG_RUNTIME_DIR={}", self.dir.display());
+        let is_ours = |process: &Path| {
+            let arguments = fs::read(process.join("cmdline")).unwrap_or_default();
+            let variables = fs::read(process.join("environ")).unwrap_or_default();
+            let arguments = String::from_utf8_lossy(&arguments);
+            (arguments.contains("lavfi") || arguments.contains("v4l2"))
+                && variables.split(|&b| b == 0).any(|v| v == ours.as_bytes())
+        };
+        let processes = fs::read_dir("/proc").unwrap().flatten();
+        let ours = processes.filter(|entry| is_ours(&entry.path()));
+        ours.map(|entry| entry.file_name().into_string().unwrap())
+            .collect()
+    }
+
     fn daemon_ids(&self) -> Vec<String> {
         let ours = format!("XDG_RUNTIME_DIR={}", self.dir.display());
         let is_ours = |process: &Path| {

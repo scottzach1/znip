@@ -143,7 +143,7 @@ If the CLI disconnects mid-capture, non-interactive captures continue without re
 
 ## Threading and shutdown
 
-The single `calloop` event loop owns all Wayland objects. Background workers receive owned values (`Picture`, file descriptors, `Desktop` config) and return `Finished<Output>` over a `calloop` channel. Inside `crates/znip`, the only mutex is the stderr logger; shared state is limited to immutable `Arc<File>` handles for clipboard/drag readers and an atomic paste failure counter. Each task spawns a lightweight OS thread guarded by a `Drop` wrapper so a worker panic still delivers a completion event (`result: None`) to the event loop.
+The single `calloop` event loop owns all Wayland objects. Background workers receive owned values (`Picture`, file descriptors, `Desktop` config) and return `Finished<Output>` over a `calloop` channel. Inside `crates/znip`, there are three mutexes, each held only for a moment: the stderr logger, the clock of a recording, and the newest picture of the camera. Other shared state is limited to a flag for each helper program that it is not needed any more, immutable `Arc<File>` handles for clipboard/drag readers and an atomic paste failure counter. Each task spawns a lightweight OS thread guarded by a `Drop` wrapper so a worker panic still delivers a completion event (`result: None`) to the event loop.
 
 On `znip quit` or compositor disconnect:
 

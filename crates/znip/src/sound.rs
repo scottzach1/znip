@@ -8,9 +8,15 @@ use std::process::ChildStdout;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use znip_core::recording::Choices;
+use znip_core::sound::RATE;
 
-/// How many pairs of samples a piece has. That is 20 milliseconds.
-const PIECE: usize = 960;
+/// How long a piece is.
+const PIECE: Duration = Duration::from_millis(20);
+/// The bytes of one: two samples of two bytes each time.
+const BYTES: usize = 20 * RATE as usize * 4;
+/// How long a sound may take from the microphone to here. After a pause, what comes earlier
+/// than that could still be from the pause.
+const ON_ITS_WAY: Duration = Duration::from_millis(60);
 
 /// Where the sounds come from, as PulseAudio and PipeWire call them, and as the user does.
 pub fn sources(choices: &Choices) -> Vec<(&'static str, &'static str)> {
@@ -66,15 +72,15 @@ impl Clock {
         self.with(|times| {
             if let Some(paused) = times.paused.take() {
                 times.skipped += paused.elapsed();
-                times.goes_on = Instant::now();
+                times.goes_on = Instant::now() + ON_ITS_WAY;
             }
         });
     }
 
     /// The time for a piece that has just come, if all of it is after a pause.
-    fn heard(&self, length: Duration) -> Option<Duration> {
+    fn heard(&self) -> Option<Duration> {
         self.with(|times| {
-            let since = Instant::now().checked_sub(length)?;
+            let since = Instant::now().checked_sub(PIECE)?;
             (times.paused.is_none() && since >= times.goes_on).then(|| times.length())
         })
     }
@@ -100,12 +106,12 @@ pub fn listen(
         programs::notify(&format!("the recording goes on without {name}: {error}"));
     };
     let read = move |mut from: ChildStdout| {
-        let mut bytes = [0; PIECE * 4];
+        let mut bytes = [0; BYTES];
         while from.read_exact(&mut bytes).is_ok() {
             let sample = |low, high| i16::from_le_bytes([low, high]);
             let pairs = bytes.as_chunks::<4>().0.iter();
             let pairs = pairs.map(|&[a, b, c, d]| [sample(a, b), sample(c, d)]);
-            if let Some(time) = clock.heard(Duration::from_millis(20))
+            if let Some(time) = clock.heard()
                 && !tell(time, pairs.collect())
             {
                 return true;
@@ -113,6 +119,7 @@ pub fn listen(
         }
         false
     };
-    let started = programs::listener(source).and_then(|child| Helper::new(child, read, fail));
+    let started =
+        programs::listener(source, BYTES).and_then(|child| Helper::new(child, read, fail));
     started.inspect_err(|error| fail(error)).ok()
 }

@@ -96,13 +96,18 @@ pub fn encoder(to: &Path, file: File) -> Result<Child, String> {
 }
 
 /// Starts to listen to a source of PulseAudio, or of PipeWire in its place. Writes samples
-/// of 16 bits for left and right, 48000 of them in a second.
-pub fn listener(source: &str) -> Result<Child, String> {
+/// of 16 bits for left and right, 48000 of them in a second, in pieces of that many bytes.
+pub fn listener(source: &str, piece: usize) -> Result<Child, String> {
     Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
-        // Without waiting for more than it needs, and in pieces of 20 milliseconds.
+        // Without waiting for more than it needs.
         .args(["-fflags", "nobuffer", "-probesize", "32"])
-        .args(["-analyzeduration", "0", "-fragment_size", "3840"])
+        .args([
+            "-analyzeduration",
+            "0",
+            "-fragment_size",
+            &piece.to_string(),
+        ])
         .args(["-f", "pulse", "-name", "znip", "-stream_name", "Recording"])
         .args(["-sample_rate", "48000", "-channels", "2", "-i", source])
         .args(["-f", "s16le", "-flush_packets", "1", "pipe:1"])
@@ -162,13 +167,13 @@ impl Helper {
             is_over: is_over.clone(),
         };
         let run = move || {
-            if read(from) || is_over.load(Ordering::Relaxed) {
+            if read(from) || is_over.load(Ordering::Acquire) {
                 return;
             }
             let mut said = Vec::new();
             let _ = errors.take(64 * 1024).read_to_end(&mut said);
             let last = last_line(&said).unwrap_or_else(|| "it has ended".into());
-            if !is_over.load(Ordering::Relaxed) {
+            if !is_over.load(Ordering::Acquire) {
                 fail(&last.chars().take(300).collect::<String>());
             }
         };
@@ -180,7 +185,7 @@ impl Helper {
 
 impl Drop for Helper {
     fn drop(&mut self) {
-        self.is_over.store(true, Ordering::Relaxed);
+        self.is_over.store(true, Ordering::Release);
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             reap(child);

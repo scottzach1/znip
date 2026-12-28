@@ -195,6 +195,7 @@ pub fn run(session: &Session) -> Result<(), String> {
         }
         Err(error) => log(&format!("cannot record: {error}")),
     }
+    let choices_file = session.choices().ok();
     let mut app = App {
         wayland,
         config: Config::default(),
@@ -206,8 +207,8 @@ pub fn run(session: &Session) -> Result<(), String> {
         job: None,
         limit: None,
         recording: None,
-        choices: store::read_choices(session.choices().ok().as_deref()),
-        choices_file: session.choices().ok(),
+        choices: store::read_choices(choices_file.as_deref()),
+        choices_file,
         orders: HashMap::new(),
         waiting: VecDeque::new(),
         cards: Cards::default(),

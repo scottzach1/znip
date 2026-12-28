@@ -229,12 +229,7 @@ impl Folder {
     /// Keeps what is known about a recording once it is over.
     pub fn update(&self, id: CardId, about: &Waiting) -> Result<(), String> {
         let unfinished = self.0.join(format!("{id}.part"));
-        let about = serde_json::to_vec(about).map_err(|error| error.to_string())?;
-        let mut options = OpenOptions::new();
-        let options = options.write(true).create(true).truncate(true).mode(0o600);
-        let mut file = options.open(&unfinished).map_err(|e| e.to_string())?;
-        file.write_all(&about).map_err(|error| error.to_string())?;
-        fs::rename(unfinished, self.about(id)).map_err(|error| error.to_string())
+        replace(&unfinished, &self.about(id), serde_json::to_vec(about))
     }
 
     /// Reads a capture from before a restart. What is known about it may be missing,
@@ -329,6 +324,20 @@ pub fn is_complete(video: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// Writes a file as JSON, which has either the old text or all of the new one.
+fn replace(
+    unfinished: &Path,
+    path: &Path,
+    text: serde_json::Result<Vec<u8>>,
+) -> Result<(), String> {
+    let text = text.map_err(|error| error.to_string())?;
+    let mut options = OpenOptions::new();
+    let options = options.write(true).create(true).truncate(true).mode(0o600);
+    let mut file = options.open(unfinished).map_err(|e| e.to_string())?;
+    file.write_all(&text).map_err(|error| error.to_string())?;
+    fs::rename(unfinished, path).map_err(|error| error.to_string())
+}
+
 /// Reads what the user has chosen to record. Without a file that makes sense it is nothing.
 pub fn read_choices(from: Option<&Path>) -> Choices {
     let read = |path: &Path| {
@@ -342,8 +351,11 @@ pub fn read_choices(from: Option<&Path>) -> Choices {
 
 /// Keeps that for the next recording. Losing it is no reason not to record.
 pub fn write_choices(to: Option<&Path>, choices: &Choices) {
-    let text = serde_json::to_vec(choices).unwrap_or_default();
-    if let Some(Err(error)) = to.map(|path| fs::write(path, text)) {
+    let Some(to) = to else {
+        return;
+    };
+    let text = serde_json::to_vec(choices);
+    if let Err(error) = replace(&to.with_extension("part"), to, text) {
         log(&format!("cannot keep what to record: {error}"));
     }
 }

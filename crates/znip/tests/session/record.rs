@@ -346,7 +346,7 @@ fn a_bar_lets_the_user_choose_the_sound() {
         all[all.len() / 2]
     };
     assert!(usual(both) > usual(one) + 300);
-    let heard = std::fs::read_to_string(sway.recordings().join("../../../../heard")).unwrap();
+    let heard = std::fs::read_to_string(sway.waiting().with_file_name("heard")).unwrap();
     let sources: Vec<_> = heard
         .lines()
         .map(|line| line.contains("@DEFAULT_SOURCE@"))
@@ -386,17 +386,8 @@ fn a_recording_goes_on_without_a_microphone() {
     assert!(loudness(video).iter().all(|&loud| loud == 0));
 }
 
-const YELLOW: [u8; 3] = [255, 255, 0];
-const PINK: [u8; 3] = [255, 0, 255];
-
-#[test]
-#[ignore = "needs sway"]
-fn the_camera_is_in_the_video_where_the_user_puts_it() {
-    let mut sway = Sway::with_window("move 10 10");
-    sway.plug_in_camera(0, "Front", 0);
-    sway.plug_in_camera(1, "Front", 1);
-    sway.plug_in_camera(10, "Side", 0);
-    // The first one sees something pink on its left. The other one is in use.
+/// Lets all cameras but number 10 see something pink on their left. That one is in use.
+fn show_colours(sway: &Sway) {
     sway.replace_program(
         "ffmpeg",
         "PATH=${PATH#*:}
@@ -409,37 +400,61 @@ fn the_camera_is_in_the_video_where_the_user_puts_it() {
         esac
         exec ffmpeg \"$@\"",
     );
+}
+
+const YELLOW: [u8; 3] = [255, 255, 0];
+const PINK: [u8; 3] = [255, 0, 255];
+/// The switch of the camera.
+const SWITCH: [&str; 4] = ["move 318 286", "press", "release", "move 10 10"];
+
+fn is_on(sway: &Sway) -> bool {
+    sway.look().at(301, 286)[0] > 200
+}
+
+/// Whether the camera of the usual area is at this place, as in a mirror.
+fn is_at(sway: &Sway, x: usize, y: usize) -> bool {
+    let look = sway.look();
+    is_near(look.at(x + 16, y + 24), YELLOW) && is_near(look.at(x + 48, y + 24), PINK)
+}
+
+/// Whether a camera or something that is heard is open.
+fn is_open(sway: &Sway) -> bool {
+    !sway.helpers().is_empty()
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn the_camera_is_in_the_video_where_the_user_puts_it() {
+    let mut sway = Sway::with_window("move 10 10");
+    sway.plug_in_camera(0, "Front", 0);
+    sway.plug_in_camera(1, "Front", 1);
+    sway.plug_in_camera(10, "Side", 0);
+    show_colours(&sway);
     let command = choose(&mut sway);
-    let is_on = |sway: &Sway| sway.look().at(301, 286)[0] > 200;
     assert!(!is_on(&sway));
     // On, the other one, and then none.
-    let click = ["move 318 286", "press", "release", "move 10 10"];
-    sway.mouse(&click);
-    // As in a mirror, in the lower right corner, with round corners.
-    let place = |sway: &Sway, x: usize, y: usize| {
-        let look = sway.look();
-        is_near(look.at(x + 16, y + 24), YELLOW) && is_near(look.at(x + 48, y + 24), PINK)
-    };
-    wait_for("camera", || place(&sway, 340, 86));
+    sway.mouse(&SWITCH);
+    // In the lower right corner, with round corners.
+    wait_for("camera", || is_at(&sway, 340, 86));
     assert!(is_on(&sway));
     assert_eq!(sway.look().at(340, 86), GREEN);
-    sway.mouse(&click);
+    sway.mouse(&SWITCH);
     wait_for("notification", || {
         sway.notifications().contains("resource busy")
     });
     wait_for("no camera", || {
         !is_on(&sway) && sway.look().at(372, 110) == GREEN
     });
-    sway.mouse(&click);
-    wait_for("camera", || place(&sway, 340, 86));
+    sway.mouse(&SWITCH);
+    wait_for("camera", || is_at(&sway, 340, 86));
 
     // It follows the pointer in several steps, but not out of the area.
     sway.mouse(&["move 350 100", "press", "move 340 98", "move 320 90"]);
-    wait_for("camera", || place(&sway, 310, 76));
+    wait_for("camera", || is_at(&sway, 310, 76));
     sway.mouse(&["move 100 20"]);
-    wait_for("camera", || place(&sway, 220, 50));
+    wait_for("camera", || is_at(&sway, 220, 50));
     sway.mouse(&["move 330 90", "release", "move 340 91"]);
-    wait_for("camera", || place(&sway, 320, 76));
+    wait_for("camera", || is_at(&sway, 320, 76));
     // It can be taken where it is now, also if the pointer has not moved since.
     sway.mouse(&[
         "press",
@@ -449,10 +464,10 @@ fn the_camera_is_in_the_video_where_the_user_puts_it() {
         "move 340 91",
         "release",
     ]);
-    wait_for("camera", || place(&sway, 320, 76));
+    wait_for("camera", || is_at(&sway, 320, 76));
     std::thread::sleep(Duration::from_millis(100));
     sway.mouse(&["press", "move 341 101", "release", "move 10 10"]);
-    wait_for("camera", || place(&sway, 321, 86));
+    wait_for("camera", || is_at(&sway, 321, 86));
 
     sway.mouse(&["move 376 286", "press", "release", "move 10 10"]);
     wait_for_start(&sway, 0);
@@ -465,7 +480,7 @@ fn the_camera_is_in_the_video_where_the_user_puts_it() {
         "release",
         "move 10 10",
     ]);
-    wait_for("camera", || place(&sway, 220, 50));
+    wait_for("camera", || is_at(&sway, 220, 50));
     std::thread::sleep(Duration::from_millis(400));
     let output = stop(&sway, command).succeeds();
     let frames = frames(Path::new(output.trim_end()));
@@ -479,8 +494,11 @@ fn the_camera_is_in_the_video_where_the_user_puts_it() {
 
     // The next one has it at the same place from the start.
     let command = record(&mut sway, "--save");
-    wait_for("camera", || place(&sway, 220, 50));
-    stop(&sway, command).succeeds();
+    wait_for("camera", || is_at(&sway, 220, 50));
+    let output = stop(&sway, command).succeeds();
+    // Not a dark box until the camera is ready.
+    let frames = self::frames(Path::new(output.trim_end()));
+    has(&frames[0], &[(16, 24, YELLOW), (48, 24, PINK)]);
     // In a larger area it is larger too.
     let command = select(&mut sway, "");
     sway.mouse(&["move 220 50", "press", "move 300 80", "move 419 187"]);
@@ -494,12 +512,180 @@ fn the_camera_is_in_the_video_where_the_user_puts_it() {
     std::fs::remove_dir_all(sway.waiting().with_file_name("cameras")).unwrap();
     let command = choose(&mut sway);
     assert!(!is_on(&sway));
-    sway.mouse(&click);
+    sway.mouse(&SWITCH);
     wait_for("notification", || {
         sway.notifications().contains("there is no camera")
     });
     sway.mouse(&["move 422 286", "press", "release"]);
     command.done().fails(3, "");
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn cameras_can_be_told_apart_and_turned_off() {
+    let mut sway = Sway::with_window("move 10 10");
+    show_colours(&sway);
+    // Two of a kind, and one after a third that is in use.
+    sway.plug_in_camera(0, "Front", 0);
+    sway.plug_in_camera(2, "Front", 0);
+    sway.plug_in_camera(10, "Side", 0);
+    sway.plug_in_camera(11, "Top", 0);
+    let chosen = |sway: &Sway| {
+        let file = sway.recordings().with_file_name("recording.json");
+        std::fs::read_to_string(file).unwrap_or_default()
+    };
+    let command = choose(&mut sway);
+    for name in ["Front", "Front 2"] {
+        sway.mouse(&SWITCH);
+        wait_for("choice", || chosen(&sway).contains(&format!("{name:?}")));
+        wait_for("camera", || is_on(&sway) && is_at(&sway, 340, 86));
+    }
+    sway.mouse(&SWITCH);
+    wait_for("failure", || sway.notifications().contains("resource busy"));
+    wait_for("no camera", || !is_on(&sway) && !is_open(&sway));
+    sway.mouse(&SWITCH);
+    wait_for("camera", || is_on(&sway) && is_at(&sway, 340, 86));
+    assert!(chosen(&sway).contains("Top"));
+    // Nothing else may cover the bar, or have it in its picture.
+    sway.znip("screen").fails(1, "about to start");
+    // It stays for the next daemon.
+    sway.znip("quit").succeeds();
+    command.done().fails(3, "");
+    wait_for("end of the camera", || !is_open(&sway));
+    let command = choose(&mut sway);
+    wait_for("camera", || is_on(&sway) && is_at(&sway, 340, 86));
+    sway.mouse(&SWITCH);
+    wait_for("no camera", || {
+        !is_on(&sway) && sway.look().at(372, 110) == GREEN
+    });
+    wait_for("end of the camera", || !is_open(&sway));
+    assert!(chosen(&sway).contains("null"));
+    // Ctrl+C ends all of it.
+    sway.mouse(&SWITCH);
+    wait_for("camera", || is_on(&sway) && is_open(&sway));
+    command.kill();
+    wait_for("end of the camera", || !is_open(&sway));
+    wait_for("the screen as before", || sway.look().at(330, 262) == WHITE);
+
+    // Too small for one.
+    let command = sway.start_znip("record");
+    wait_for("dark screen", || is_dark(sway.look().at(60, 20)));
+    sway.mouse(&["move 220 50", "press", "move 240 60", "move 259 89"]);
+    sway.mouse(&["release", "move 10 10"]);
+    wait_for("bar", || sway.look().at(330, 262)[0] < 50);
+    assert!(!is_on(&sway));
+    sway.mouse(&SWITCH);
+    wait_for("notification", || {
+        sway.notifications().contains("too small")
+    });
+    assert!(!is_on(&sway) && !is_open(&sway));
+    command.kill();
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_monitor_that_is_gone_ends_all() {
+    let mut sway = Sway::with_window("move 10 10");
+    show_colours(&sway);
+    sway.plug_in_camera(0, "Front", 0);
+    for is_recording in [false, true] {
+        let command = choose(&mut sway);
+        if !is_recording {
+            sway.mouse(&SWITCH);
+        }
+        wait_for("camera", || is_at(&sway, 340, 86));
+        if is_recording {
+            sway.znip("record").succeeds();
+            wait_for_start(&sway, 0);
+            sway.znip("pause").succeeds();
+        }
+        sway.tell(&format!("output {FIRST} disable"));
+        if is_recording {
+            let output = command.done().succeeds();
+            assert!(!frames(Path::new(output.trim_end())).is_empty());
+        } else {
+            command.done().fails(3, "");
+        }
+        wait_for("end of the camera", || !is_open(&sway));
+        sway.tell(&format!("output {FIRST} enable"));
+        sway.wait_for_size(641, 360);
+        sway.mouse(&["move 10 10"]);
+    }
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn a_camera_that_ends_leaves_the_recording() {
+    let mut sway = Sway::with_window("move 10 10");
+    show_colours(&sway);
+    sway.plug_in_camera(0, "Front", 0);
+    let command = choose(&mut sway);
+    sway.mouse(&SWITCH);
+    wait_for("camera", || is_at(&sway, 340, 86));
+    sway.znip("record").succeeds();
+    wait_for_start(&sway, 0);
+    for id in sway.helpers() {
+        assert!(Command::new("kill").arg(id).status().unwrap().success());
+    }
+    wait_for("notification", || {
+        sway.notifications().contains("cannot show the camera")
+    });
+    wait_for("no camera", || sway.look().at(356, 110) == GREEN);
+    std::thread::sleep(Duration::from_millis(300));
+    let output = stop(&sway, command).succeeds();
+    let frames = frames(Path::new(output.trim_end()));
+    has(&frames[0], &[(136, 60, YELLOW)]);
+    has(&frames[frames.len() - 1], &[(136, 60, GREEN)]);
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn nothing_heard_in_a_pause_is_in_the_video() {
+    let mut sway = Sway::with_window("move 10 10");
+    // A tenth of a second at a time, and much louder while there is a file.
+    let make = "exec ffmpeg -v error -f lavfi -i sine=440:sample_rate=48000 -t 0.1 -ac 2 -f s16le";
+    sway.replace_program(
+        "ffmpeg",
+        &format!(
+            "PATH=${{PATH#*:}}
+            cd \"$XDG_RUNTIME_DIR\"
+            case \"$*\" in *pulse*)
+                ({make} -af volume=0.5 -y soft)
+                ({make} -af volume=6 -y loud)
+                while :; do
+                    if [ -e secret ]; then cat loud; else cat soft; fi || exit
+                    sleep 0.1
+                done
+            esac
+            exec ffmpeg \"$@\""
+        ),
+    );
+    sway.start_daemon();
+    sway.znip("quit").succeeds();
+    let secret = sway.waiting().with_file_name("secret");
+    let choices = sway.recordings().with_file_name("recording.json");
+    std::fs::write(choices, "{\"system\": true}").unwrap();
+    for has_pause in [false, true] {
+        let command = record(&mut sway, "--save");
+        std::thread::sleep(Duration::from_millis(1000));
+        if has_pause {
+            sway.znip("pause").succeeds();
+        }
+        std::fs::write(&secret, "").unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        std::fs::remove_file(&secret).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        if has_pause {
+            sway.znip("pause").succeeds();
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        let output = stop(&sway, command).succeeds();
+        let loud = loudness(Path::new(output.trim_end()));
+        let loudest = loud.iter().max().unwrap();
+        // Without the pause it is there, so this would notice.
+        assert_eq!(*loudest > 8000, !has_pause, "{loud:?}");
+        assert!(*loudest > 500, "{loud:?}");
+    }
 }
 
 #[test]

@@ -325,6 +325,7 @@ mod tests {
         assert_eq!(bar(small), Point { x: 0, y: 0 });
         assert_eq!(bar_button(6.0, 0.0), Some(Button::System));
         assert_eq!(bar_button(54.0, 51.9), Some(Button::Microphone));
+        assert_eq!(bar_button(102.0, 20.0), Some(Button::Camera));
         assert_eq!(bar_button(184.0, 20.0), Some(Button::Start));
         assert_eq!(bar_button(249.9, 20.0), Some(Button::Cancel));
         for (x, y) in [(5.9, 9.0), (153.0, 9.0), (250.0, 9.0), (60.0, 52.0)] {

@@ -41,6 +41,7 @@ fn ask(session: &Session, request: &Request) -> Result<Option<Reply>, String> {
         let stream = match connect(session)? {
             Some(stream) => stream,
             None if *request == Request::Quit => return Ok(None),
+            None if *request == Request::Pause => return Err("nothing is being recorded".into()),
             None => start(session)?,
         };
         let start = Instant::now();

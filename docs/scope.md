@@ -27,7 +27,7 @@ znip --version                 print version
 
 `screen`, `window`, `region`, `select`, and `record` also accept `--copy` and `--save` to act immediately. When a capture is saved by a command (`--save` or `after_capture.save = true`), its path is printed to stdout.
 
-The `znip record` that started a recording ends with it. Ending that command (such as with `Ctrl+C`) or `znip quit` also stops the recording and keeps it. The `znip record` that stops one succeeds right away, and ignores `--copy` and `--save`. The same goes for one that starts it, while the bar is there. With `--now` there is no bar, and the recording starts at once with the last choices.
+The `znip record` that started a recording ends with it. Ending that command (such as with `Ctrl+C`) or `znip quit` also stops the recording and keeps it. The `znip record` that stops one succeeds right away, and ignores `--copy` and `--save`. The same goes for one that starts it, while the bar is there. With `--now` there is no bar, and the recording starts at once with the last choices, or after up to 3 seconds if the camera needs that long. The cross on the bar cancels the recording, and until it starts or is cancelled, no other capture can be made. Escape works only while selecting.
 
 ### Exit codes
 
@@ -110,7 +110,7 @@ Window capture and window picking currently require [zbspwm](https://github.com/
 - Without a supported window manager (`zbspwm`), `znip window` fails and `znip screen` requires `--output` whenever more than one monitor is connected.
 - Sandboxed applications (such as Flatpak) may not be able to open a dragged file URI from `$XDG_RUNTIME_DIR`. Applications that accept `image/png` drops still receive the image directly.
 - Chrome running under XWayland ignores dragged cards. Native Wayland Chrome and Firefox (under Wayland or XWayland) work.
-- The camera is shown on the screen, inside of the region, and is recorded from there, as in a mirror. It is a quarter as wide as the region, from 120 to 400 pixels, and smaller in small regions. It covers what is below it for the mouse too.
+- The camera is shown on the screen, inside of the region, and is recorded from there, as in a mirror. It is a quarter as wide as the region, from 120 to 400 pixels, and smaller in small regions. One that is less than 64 wide or 48 high has no room for it. It covers what is below it for the mouse too.
 - A recording has one sound track with the system audio and the microphone together, from the default devices. Without PulseAudio or `pipewire-pulse`, or if a device is gone, it goes on without that sound and says so.
 - A recording is a fixed part of one monitor. It does not follow a window that moves, and shows what covers it. If the monitor changes its size or scale, or is unplugged, the recording ends and is kept. After a change of the scale, its last picture may show the red frame.
 - While recording, cards are hidden on that monitor if they could be in the recording.

@@ -133,6 +133,9 @@ impl App {
         } else if is_video && self.will_record() {
             // Such as from a hotkey that was hit twice. There can only be one.
             client.fail(SELECTING);
+        } else if self.is_choosing() {
+            // The bar would be in the picture, or above what is to be selected.
+            client.fail("a recording is about to start");
         } else if self.waiting.len() >= MAX_WAITING {
             client.fail("too many captures are waiting");
         } else {
@@ -615,7 +618,7 @@ impl App {
         };
         self.prepare_recording(order, place);
         if job.is_direct {
-            self.start_recording();
+            self.start_directly();
         }
         self.next();
     }
