@@ -305,6 +305,8 @@ impl PointerHandler for App {
                     Shape::Crosshair
                 } else if self.is_camera(&event.surface) {
                     Shape::Grab
+                } else if self.is_frame(&event.surface) {
+                    Shape::Move
                 } else {
                     Shape::Default
                 };

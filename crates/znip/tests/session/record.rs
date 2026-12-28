@@ -172,6 +172,94 @@ fn a_part_of_the_screen_becomes_a_video() {
     assert!(videos(&sway).is_empty());
 }
 
+/// Moves the pointer there in steps, faster than the monitor shows them.
+fn drag(sway: &mut Sway, from: (i32, i32), to: (i32, i32)) {
+    const STEPS: i32 = 60;
+    for step in 1..=STEPS {
+        let x = from.0 + (to.0 - from.0) * step / STEPS;
+        let y = from.1 + (to.1 - from.1) * step / STEPS;
+        sway.mouse(&[&format!("move {x} {y}")]);
+        std::thread::sleep(Duration::from_millis(7));
+    }
+}
+
+/// How much of the edge of a frame has a colour that is only around the area.
+fn stains(frame: &Picture) -> usize {
+    let (right, below) = (frame.width - 1, frame.height - 1);
+    let rows = (0..frame.width).flat_map(|x| [(x, 0), (x, below)]);
+    let columns = (0..frame.height).flat_map(|y| [(0, y), (right, y)]);
+    // The red and the grey line, and the colours of the screen when they are darker.
+    let around = [
+        [255, 64, 64],
+        [170; 3],
+        [179, 0, 0],
+        [0, 179, 0],
+        [0, 0, 179],
+        [179; 3],
+    ];
+    let is_stain = |&(x, y): &(usize, usize)| {
+        let found = frame.at(x, y);
+        let is_near = |colour: &[u8; 3]| found.iter().zip(colour).all(|(a, b)| a.abs_diff(*b) < 36);
+        around.iter().any(is_near)
+    };
+    rows.chain(columns).filter(is_stain).count()
+}
+
+#[test]
+#[ignore = "needs sway"]
+fn the_area_can_be_moved_by_its_frame() {
+    let mut sway = Sway::with_window("move 10 10");
+    let command = record(&mut sway, "--save");
+    // Nothing changes on the screen, so a frame is under way when it starts to move.
+    std::thread::sleep(Duration::from_millis(500));
+    sway.mouse(&["move 300 153", "press"]);
+    drag(&mut sway, (300, 153), (100, 303));
+    drag(&mut sway, (100, 303), (320, 233));
+    sway.mouse(&["release", "move 10 10"]);
+    // The area is around the middle of the screen now, with all that belongs to it.
+    wait_for("frame", || {
+        let look = sway.look();
+        look.at(300, 128)[1].abs_diff(64) < 4 && look.at(340, 242) == [34; 3]
+    });
+    let look = sway.look();
+    assert!(is_dark(look.at(230, 60)), "{:?}", look.at(230, 60));
+    assert_eq!((look.at(241, 131), look.at(438, 131)), (RED, GREEN));
+    std::thread::sleep(Duration::from_millis(500));
+
+    // Past the edge of the monitor it stays there. It can also be moved during a pause.
+    sway.znip("pause").succeeds();
+    sway.mouse(&["move 237 180", "press", "move 100 170", "move 0 180"]);
+    sway.mouse(&["release", "move 10 10"]);
+    wait_for("frame", || sway.look().at(204, 180) == [170; 3]);
+    sway.znip("pause").succeeds();
+    std::thread::sleep(Duration::from_millis(500));
+    let output = stop(&sway, command).succeeds();
+
+    let frames = frames(Path::new(output.trim_end()));
+    let quarters = [(10, 10, RED), (190, 10, GREEN), (10, 90, BLUE)];
+    let is_middle = |frame: &&Picture| {
+        let is_near = |&(x, y, colour)| is_near(frame.at(x, y), colour);
+        quarters.iter().all(is_near)
+    };
+    assert!(frames.iter().filter(is_middle).count() > 5);
+    has(&frames[0], &[(10, 60, RED), (150, 90, GREEN)]);
+    has(
+        &frames[frames.len() - 1],
+        &[(100, 10, RED), (190, 90, BLUE)],
+    );
+    for (number, frame) in frames.iter().enumerate() {
+        assert_eq!((frame.width, frame.height), (200, 100));
+        // Where two colours of the screen meet, there may be a few. A line has 100 at least.
+        assert!(stains(frame) < 20, "{} in {number}", stains(frame));
+    }
+    // It went along with the pointer, and not only at the end.
+    let green = |frame: &Picture| (0..200).filter(|&x| is_near(frame.at(x, 5), GREEN)).count();
+    let mut places: Vec<_> = frames.iter().map(green).collect();
+    places.sort_unstable();
+    places.dedup();
+    assert!(places.len() > 10, "{places:?}");
+}
+
 #[test]
 #[ignore = "needs sway"]
 fn a_click_records_where_the_window_is() {
@@ -632,6 +720,13 @@ fn a_camera_that_ends_leaves_the_recording() {
     sway.plug_in_camera(0, "Front", 0);
     let command = choose(&mut sway);
     sway.mouse(&SWITCH);
+    wait_for("camera", || is_at(&sway, 340, 86));
+    // It moves along with the area, and back.
+    sway.mouse(&["move 300 46", "press", "move 290 40", "move 280 36"]);
+    sway.mouse(&["release", "move 10 10"]);
+    wait_for("camera", || is_at(&sway, 320, 76));
+    sway.mouse(&["move 280 36", "press", "move 290 40", "move 300 46"]);
+    sway.mouse(&["release", "move 10 10"]);
     wait_for("camera", || is_at(&sway, 340, 86));
     sway.znip("record").succeeds();
     wait_for_start(&sway, 0);

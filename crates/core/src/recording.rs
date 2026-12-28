@@ -169,12 +169,48 @@ pub fn rest(area: Rect, line: i32, monitor: Size) -> [Rect; 4] {
 
 /// The area with its frame.
 fn framed(area: Rect, line: i32) -> Rect {
-    let by = GAP + line;
+    grown(area, GAP + line)
+}
+
+fn grown(area: Rect, by: i32) -> Rect {
     Rect {
         x: area.x.saturating_sub(by),
         y: area.y.saturating_sub(by),
         width: area.width.saturating_add(2 * by),
         height: area.height.saturating_add(2 * by),
+    }
+}
+
+/// Where the user can take the frame to move the area: on it, and a little around it. What
+/// is in the area is not part of that.
+pub fn grip(area: Rect) -> Rect {
+    grown(area, SPACE)
+}
+
+/// The area that many logical pixels further, but all on a monitor of that size.
+pub fn moved(area: Rect, right: i32, down: i32, monitor: Size) -> Rect {
+    let whole = monitor.rect();
+    let start = |start: i32, by: i32, room: i32| start.saturating_add(by).clamp(0, room.max(0));
+    Rect {
+        x: start(area.x, right, whole.width - area.width),
+        y: start(area.y, down, whole.height - area.height),
+        ..area
+    }
+}
+
+/// The same part of a picture for an area that was moved. A video has only one size, so it
+/// keeps that, whatever a scale would make of it there. It starts with the pixel where the
+/// area does, so it ends before the frame.
+pub fn follow(part: Rect, area: Rect, surface: Size, picture: Size) -> Rect {
+    let start = |at: i32, length: i32, surface: u32, picture: u32| {
+        let start = i64::from(at) * i64::from(picture) / i64::from(surface.max(1));
+        let last = (i64::from(picture) - i64::from(length)).max(0);
+        i32::try_from(start.clamp(0, last)).unwrap_or(0)
+    };
+    Rect {
+        x: start(area.x, part.width, surface.width, picture.width),
+        y: start(area.y, part.height, surface.height, picture.height),
+        ..part
     }
 }
 
@@ -265,6 +301,48 @@ mod tests {
             }
         }
         assert_eq!(control(MONITOR.rect(), MONITOR), None);
+    }
+
+    #[test]
+    fn an_area_moves_within_the_monitor() {
+        let area = rect(100, 50, 300, 200);
+        assert_eq!(moved(area, 20, -10, MONITOR), rect(120, 40, 300, 200));
+        assert_eq!(moved(area, -200, i32::MIN, MONITOR), rect(0, 0, 300, 200));
+        let (width, height) = (MONITOR.rect().width, MONITOR.rect().height);
+        assert_eq!(
+            moved(area, i32::MAX, i32::MAX, MONITOR),
+            rect(width - 300, height - 200, 300, 200)
+        );
+        assert_eq!(moved(MONITOR.rect(), 5, 5, MONITOR), MONITOR.rect());
+    }
+
+    #[test]
+    fn a_moved_area_never_reaches_its_frame() {
+        let surface = Size {
+            width: 1024,
+            height: 1152,
+        };
+        for (numerator, denominator) in [(1, 1), (5, 4), (3, 2), (7, 4), (2, 1)] {
+            let scaled = |length: u32| length * numerator / denominator;
+            let picture = Size {
+                width: scaled(surface.width),
+                height: scaled(surface.height),
+            };
+            for width in 60..70 {
+                let first = rect(10, 10, width, width);
+                let part = even(selection::to_pixels(first, surface, picture)).unwrap();
+                for at in 0..=(1024 - width) {
+                    let area = rect(at, at, width, width);
+                    let now = follow(part, area, surface, picture);
+                    assert_eq!((now.width, now.height), (part.width, part.height));
+                    assert_eq!(now.intersection(picture.rect()), now);
+                    for line in frame(area, 1) {
+                        let line = selection::to_pixels(line, surface, picture);
+                        assert!(now.intersection(line).is_empty(), "{now:?} {line:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -91,6 +91,7 @@ The box is moved with a transparent surface that is as large as the area and nev
 What is around a recording cannot be in it, as it is a part of a monitor and not of a window:
 
 - The red frame, the control and what makes the rest of the monitor darker are outside of the area. The control goes below, above or next to it, and is left out if there is no room.
+- The user can move the area by its frame. Every frame of the capture has the whole monitor, and the part for the video is cut out of it. While a frame is under way, nobody can tell whether it shows the monitor before or after a move, so the area moves only between two of them. A test records while it is dragged, and looks for the frame in the video.
 - Cards on that monitor are hidden if the area overlaps the strip where they are.
 - The selection, and later the bar, are taken off the screen before the first frame is requested.
 

@@ -164,7 +164,8 @@ A red frame and a control with the time stay around the region, and the rest of 
 - The left button of the control, or `znip pause`, pauses the recording and goes on with it. While it is paused, the frame is grey, the rest of the screen is as bright as always, and nothing from that time is in the video. The camera and the microphone stay on meanwhile.
 - The result is an MP4 file (H.264) with the mouse pointer, and one sound track if you chose any sound. That comes from the default output and input of PulseAudio, or of PipeWire with `pipewire-pulse`.
 - The picture of the camera is in a box with round corners inside of the region. Drag it wherever you like in there, before or while you record. With several cameras, click the switch again for the next one.
-- The video shows a fixed part of the screen: if a window moves away, the recording does not follow it, and whatever covers it is recorded too.
+- Drag the frame to move the region, before or while you record. The video keeps its size and shows what is in the region at that moment.
+- The region does not follow a window that moves, and whatever covers it is recorded too.
 - If the region leaves no room for the control, such as a window that fills the screen, use the hotkeys to pause and stop.
 - **Copy** puts the file on the clipboard for chat apps, browsers and file managers. A recording cannot be edited.
 

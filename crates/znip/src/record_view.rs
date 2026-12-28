@@ -59,6 +59,8 @@ pub struct RecordView {
     /// What the bar shows, until it starts.
     choices: Option<Choices>,
     camera: Option<CameraBox>,
+    /// Where the pointer has taken the frame, and where the area was then.
+    taken: Option<((f64, f64), Rect)>,
     seconds: u32,
     is_paused: bool,
 }
@@ -144,6 +146,7 @@ impl RecordView {
             control: None,
             choices: Some(choices),
             camera: None,
+            taken: None,
             seconds: 0,
             is_paused: false,
         })
@@ -162,6 +165,7 @@ impl RecordView {
         let whole = size.rect();
         self.whole = Some(size);
         self.draw_around(size);
+        self.hold_pointer(wayland);
         self.put_control(wayland);
         self.viewport.set_destination(whole.width, whole.height);
         let surface = self.layer.wl_surface();
@@ -169,6 +173,93 @@ impl RecordView {
         surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         surface.commit();
         self.draw();
+    }
+
+    /// Lets the pointer take the frame where it is now, from the next commit of the layer.
+    /// That never moves, so places on it always mean the same.
+    fn hold_pointer(&self, wayland: &Wayland) {
+        if let Ok(region) = Region::new(&wayland.compositor) {
+            let (grip, area) = (recording::grip(self.area), self.area);
+            region.add(grip.x, grip.y, grip.width, grip.height);
+            region.subtract(area.x, area.y, area.width, area.height);
+            let surface = self.layer.wl_surface();
+            surface.set_input_region(Some(region.wl_region()));
+        }
+    }
+
+    pub fn is_frame(&self, surface: &WlSurface) -> bool {
+        self.layer.wl_surface() == surface
+    }
+
+    /// Lets the user move the area by its frame. Returns where it should be now.
+    pub fn on_frame_pointer(&mut self, wayland: &Wayland, event: &PointerEvent) -> Option<Rect> {
+        match event.kind {
+            PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                self.taken = Some((event.position, self.area));
+            }
+            PointerEventKind::Motion { .. } => {
+                let ((x, y), from) = self.taken?;
+                let by = |now: f64, before: f64| (now - before).round() as i32;
+                let (right, down) = (by(event.position.0, x), by(event.position.1, y));
+                return Some(recording::moved(from, right, down, self.whole?));
+            }
+            PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
+                self.let_go_of_frame(wayland);
+            }
+            PointerEventKind::Leave { .. } => self.let_go_of_frame(wayland),
+            _ => {}
+        }
+        None
+    }
+
+    fn let_go_of_frame(&mut self, wayland: &Wayland) {
+        if self.taken.take().is_some() {
+            self.hold_pointer(wayland);
+            self.layer.commit();
+        }
+    }
+
+    /// Moves the area with all that belongs to it, at once.
+    pub fn move_to(&mut self, wayland: &Wayland, area: Rect) {
+        let Some(size) = self.whole else {
+            return;
+        };
+        let (right, down) = (area.x - self.area.x, area.y - self.area.y);
+        self.area = area;
+        self.draw_around(size);
+        if let Some(camera) = &mut self.camera {
+            camera.at.x += right;
+            camera.at.y += down;
+            camera.subsurface.set_position(camera.at.x, camera.at.y);
+            camera.handle.put(area, &self.nothing);
+        }
+        if self.taken.is_none() {
+            self.hold_pointer(wayland);
+        }
+        let mut is_new = false;
+        // The bar stays where it is.
+        if self.choices.is_none() {
+            match (recording::control(area, size), &self.control) {
+                (Some(at), Some(control)) => control.subsurface.set_position(at.x, at.y),
+                (None, _) => self.control = None,
+                (Some(_), None) => {
+                    self.put_control(wayland);
+                    is_new = true;
+                }
+            }
+        }
+        self.layer.commit();
+        if is_new {
+            self.draw();
+        }
+    }
+
+    /// Makes the compositor show the monitor again, so that a frame under way comes now.
+    pub fn nudge(&self) {
+        let surface = self.layer.wl_surface();
+        surface.attach(Some(&self.nothing), 0, 0);
+        surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        surface.commit();
     }
 
     /// Makes the bar or the control. To be drawn after the next commit of the layer, which
@@ -386,8 +477,10 @@ impl RecordView {
         None
     }
 
-    /// Leaves the camera where it is now. Returns its place if the user was moving it.
+    /// Leaves the area and the camera where they are now. Returns the place of the camera if
+    /// the user was moving it.
     pub fn let_go(&mut self, wayland: &Wayland) -> Option<(u16, u16)> {
+        self.let_go_of_frame(wayland);
         let camera = self.camera.as_mut()?;
         camera.taken.take()?;
         camera.hold_pointer(wayland, self.area);
