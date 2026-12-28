@@ -16,8 +16,9 @@ crates/core/src/          pure logic: no Wayland, sockets, files, processes, or 
   bspwm.rs                zbspwm wire queries and JSON response parsers
   windows.rs              hit-testing, drag-to-window snapping, and occlusion math
   waiting.rs              waiting capture metadata, 500 MB room check, and free disk check
-  recording.rs            the frame and control around a recording, and its time as text
-  matroska.rs             the stream of frames with times that ffmpeg reads
+  recording.rs            the frame, control and bar of a recording, and its time as text
+  sound.rs                mixing sounds that come in pieces with times
+  matroska.rs             the stream of frames and sound with times that ffmpeg reads
 
 crates/znip/src/
   main.rs                 CLI entry point and daemon dispatch
@@ -33,7 +34,8 @@ crates/znip/src/
   wayland.rs              Wayland globals, output/seat/toplevel tracking, SCTK handlers
   capture.rs              ext-image-copy-capture-v1 sessions and shared-memory buffers
   card_view.rs            layer-shell card surfaces and pointer hit/drag tracking
-  record_view.rs          red frame and control around a recording
+  sound.rs                the clock of a recording, and the threads that listen
+  record_view.rs          bar before a recording, red frame and control around it
   select_view.rs          frozen/live selection surfaces, stretched single-pixel patches, Escape key
   draw.rs                 tiny-skia card, button, icon, and drag-thumbnail rendering
   clipboard.rs            ext-data-control-v1 ownership and rate-limited paste workers
@@ -76,7 +78,7 @@ packaging/
 // core::message
 enum Request { Capture(Capture), Pause, Clear, Edited(CardId), Quit }
 struct Capture { target: Target, copy: bool, save: bool }
-enum Target { Screen { output: Option<String> }, Window, Pick, Region, Select, Record }
+enum Target { Screen { output: Option<String> }, Window, Pick, Region, Select, Record { now: bool } }
 struct Reply { version: String, result: Result<Done, Failure> }
 enum Failure { Failed(String), Config(String), Cancelled }   // exit codes 1, 2, 3
 

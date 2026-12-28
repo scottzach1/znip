@@ -1,6 +1,8 @@
-//! Recording a part of a monitor: what of it fits into a video, and what is around it.
+//! Recording a part of a monitor: what of it fits into a video, what is around it, and the
+//! bar before it starts.
 
 use crate::geometry::{Point, Rect, Size};
+use serde::{Deserialize, Serialize};
 
 /// The control with the time, in logical pixels.
 pub const CONTROL: Size = Size {
@@ -16,12 +18,60 @@ const LINE: i32 = 2;
 /// Between the area and the control.
 const SPACE: i32 = 10;
 
-/// What a click on the control does.
+/// The bar where the user chooses what to record before it starts, in logical pixels.
+pub const BAR: Size = Size {
+    width: 208,
+    height: 52,
+};
+/// Between the bar and the lower edge of the monitor.
+const ABOVE_EDGE: i32 = 48;
+
+/// What a click on the control or the bar does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     /// Or go on, if it is paused.
     Pause,
     Stop,
+    /// On the bar, like all that follow.
+    System,
+    Microphone,
+    Start,
+    Cancel,
+}
+
+/// The buttons of the bar, with where each starts and ends.
+pub const BUTTONS: [(Button, u32, u32); 4] = [
+    (Button::System, 6, 54),
+    (Button::Microphone, 54, 102),
+    (Button::Start, 110, 162),
+    (Button::Cancel, 162, 202),
+];
+
+/// What to record besides the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choices {
+    /// What the computer plays.
+    pub system: bool,
+    pub microphone: bool,
+}
+
+/// The button at a place on the bar.
+pub fn bar_button(x: f64, y: f64) -> Option<Button> {
+    let is_on = (0.0..BAR.height.into()).contains(&y);
+    let mut buttons = BUTTONS.iter().filter(|_| is_on);
+    let found = buttons.find(|(_, from, to)| (f64::from(*from)..f64::from(*to)).contains(&x));
+    found.map(|(button, ..)| *button)
+}
+
+/// Where the bar is on a monitor of that size: at the bottom, in the middle.
+pub fn bar(monitor: Size) -> Point {
+    let Rect { width, height, .. } = BAR.rect();
+    let whole = monitor.rect();
+    Point {
+        x: ((whole.width - width) / 2).max(0),
+        y: (whole.height - height - ABOVE_EDGE).max(0),
+    }
 }
 
 /// The button at a place on the control, if it is on it at all.
@@ -155,6 +205,23 @@ mod tests {
         assert_eq!(button(151.9, 16.0), Some(Button::Stop));
         for (x, y) in [(-0.1, 16.0), (152.0, 16.0), (80.0, -0.1), (80.0, 32.0)] {
             assert_eq!(button(x, y), None);
+        }
+    }
+
+    #[test]
+    fn the_bar_is_at_the_bottom() {
+        assert_eq!(bar(MONITOR), Point { x: 396, y: 500 });
+        let small = Size {
+            width: 100,
+            height: 40,
+        };
+        assert_eq!(bar(small), Point { x: 0, y: 0 });
+        assert_eq!(bar_button(6.0, 0.0), Some(Button::System));
+        assert_eq!(bar_button(54.0, 51.9), Some(Button::Microphone));
+        assert_eq!(bar_button(136.0, 20.0), Some(Button::Start));
+        assert_eq!(bar_button(201.9, 20.0), Some(Button::Cancel));
+        for (x, y) in [(5.9, 9.0), (105.0, 9.0), (202.0, 9.0), (60.0, 52.0)] {
+            assert_eq!(bar_button(x, y), None);
         }
     }
 

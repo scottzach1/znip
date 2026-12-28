@@ -72,11 +72,21 @@ At most three frames are with the worker. If `ffmpeg` cannot keep up, znip asks 
 
 While a recording is paused, there is no capture session, and a frame that was under way is dropped. Going on opens a new session, whose first frame is always whole and new. So nothing from the pause can be in the video, not even for one frame. The time in the video stands still until that frame is there.
 
+### Sound
+
+Each source has an `ffmpeg` of its own that reads it through the PulseAudio protocol and writes plain samples, which a thread passes to the worker in pieces of 20 ms with the time in the video when they came. `sound.rs` puts pieces of a source one after the other as long as their times are at most 80 ms off, as those are never exact, and starts anew after a larger gap, so that two clocks cannot drift apart. It adds the sources up, and is silent where nothing came. The worker writes the sum as a second track of the same stream, 200 ms behind, so that `ffmpeg` never waits for a source that is silent or gone.
+
+The programs run only from the first frame to the end. During a pause they go on, but what they send is dropped.
+
+What was chosen on the bar is kept in `$XDG_STATE_HOME/znip/recording.json`.
+
+### What is not in it
+
 What is around a recording cannot be in it, as it is a part of a monitor and not of a window:
 
 - The red frame and the control are outside of the area. The control goes below, above or next to it, and is left out if there is no room.
 - Cards on that monitor are hidden if the area overlaps the strip where they are.
-- The selection is taken off the screen before the first frame is requested.
+- The selection, and later the bar, are taken off the screen before the first frame is requested.
 
 A window is recorded as the part of the monitor that it covered at the start. Capturing the window itself would follow it, but without its menus and, under wlroots 0.20, at scale 1.
 

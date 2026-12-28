@@ -21,6 +21,7 @@ mod recording;
 mod select_view;
 mod session;
 mod socket;
+mod sound;
 mod store;
 mod wayland;
 mod work;

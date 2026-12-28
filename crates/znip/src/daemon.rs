@@ -32,6 +32,7 @@ use znip_core::config::Config;
 use znip_core::geometry::{Rect, Size};
 use znip_core::message::{self, Done, Request};
 use znip_core::picture::Picture;
+use znip_core::recording::Choices;
 use znip_core::waiting::Waiting;
 use znip_core::windows::{Placed, Window};
 
@@ -49,6 +50,9 @@ pub struct App {
     /// Ends the step under way if it takes too long.
     pub limit: Option<RegistrationToken>,
     pub recording: Option<Recording>,
+    /// What to record besides the screen, and where to keep that for the next time.
+    pub choices: Choices,
+    pub choices_file: Option<PathBuf>,
     /// For recordings that are over, until their files are complete.
     pub orders: HashMap<CardId, Order>,
     pub waiting: VecDeque<(Client, message::Capture)>,
@@ -198,6 +202,8 @@ pub fn run(session: &Session) -> Result<(), String> {
         job: None,
         limit: None,
         recording: None,
+        choices: store::read_choices(session.choices().ok().as_deref()),
+        choices_file: session.choices().ok(),
         orders: HashMap::new(),
         waiting: VecDeque::new(),
         cards: Cards::default(),

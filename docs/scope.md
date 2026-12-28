@@ -16,7 +16,7 @@ znip screen [--output NAME]    capture the focused monitor, or the named output
 znip window [--pick]           capture the focused window, or click a window to capture
 znip region                    select and capture a region on a frozen screen
 znip select                    click a window or drag a region on a frozen screen
-znip record                    click a window or drag a region to record; run again to stop
+znip record [--now]            click a window or drag a region to record; run again to start, and to stop
 znip pause                     pause the recording, or go on with it
 znip clear                     close every waiting card, discarding unsaved captures
 znip quit                      stop the background daemon (for example after updating)
@@ -27,7 +27,7 @@ znip --version                 print version
 
 `screen`, `window`, `region`, `select`, and `record` also accept `--copy` and `--save` to act immediately. When a capture is saved by a command (`--save` or `after_capture.save = true`), its path is printed to stdout.
 
-The `znip record` that started a recording ends with it. Ending that command (such as with `Ctrl+C`) or `znip quit` also stops the recording and keeps it. The `znip record` that stops one succeeds right away, and ignores `--copy` and `--save`.
+The `znip record` that started a recording ends with it. Ending that command (such as with `Ctrl+C`) or `znip quit` also stops the recording and keeps it. The `znip record` that stops one succeeds right away, and ignores `--copy` and `--save`. The same goes for one that starts it, while the bar is there. With `--now` there is no bar, and the recording starts at once with the last choices.
 
 ### Exit codes
 
@@ -71,7 +71,7 @@ Validation rules:
 ## What znip does
 
 - **Capture:** full monitors, focused windows (even when occluded by another window), click-to-pick windows, regions on a frozen screen, and combined click-or-drag selection (`select`) with window edge snapping.
-- **Recording:** a window or a region to an MP4 file with the mouse pointer, which waits as a card like a screenshot does.
+- **Recording:** a window or a region to an MP4 file with the mouse pointer, and with the system audio and the microphone if wanted, which waits as a card like a screenshot does.
 - **Multi-monitor and scaling:** supports multiple outputs, mixed and fractional scale factors, and rotated displays.
 - **Cards:** stacked in any screen corner with hover buttons for Copy, Save, Edit, and Close.
 - **Clipboard:** serves `image/png` via `ext-data-control-v1` so pasting continues to work after a card closes.
@@ -110,7 +110,8 @@ Window capture and window picking currently require [zbspwm](https://github.com/
 - Without a supported window manager (`zbspwm`), `znip window` fails and `znip screen` requires `--output` whenever more than one monitor is connected.
 - Sandboxed applications (such as Flatpak) may not be able to open a dragged file URI from `$XDG_RUNTIME_DIR`. Applications that accept `image/png` drops still receive the image directly.
 - Chrome running under XWayland ignores dragged cards. Native Wayland Chrome and Firefox (under Wayland or XWayland) work.
-- Recordings have no sound and no camera picture.
+- Recordings have no camera picture.
+- A recording has one sound track with the system audio and the microphone together, from the default devices. Without PulseAudio or `pipewire-pulse`, or if a device is gone, it goes on without that sound and says so.
 - A recording is a fixed part of one monitor. It does not follow a window that moves, and shows what covers it. If the monitor changes its size or scale, or is unplugged, the recording ends and is kept. After a change of the scale, its last picture may show the red frame.
 - While recording, cards are hidden on that monitor if they could be in the recording.
 - The control is below, above or next to the region. If there is no room for it, such as with a single window that fills the screen, run `znip record` again to stop, and `znip pause` to pause.

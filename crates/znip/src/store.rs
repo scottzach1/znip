@@ -10,6 +10,7 @@ use znip_core::cards::CardId;
 use znip_core::config::{self, Config};
 use znip_core::name;
 use znip_core::picture::Picture;
+use znip_core::recording::Choices;
 use znip_core::waiting::{self, Waiting};
 
 /// The device and number of a file.
@@ -325,6 +326,25 @@ pub fn is_complete(video: &Path) -> std::io::Result<bool> {
             return Ok(false);
         };
         file.seek(SeekFrom::Current(rest))?;
+    }
+}
+
+/// Reads what the user has chosen to record. Without a file that makes sense it is nothing.
+pub fn read_choices(from: Option<&Path>) -> Choices {
+    let read = |path: &Path| {
+        let file = path.metadata().ok()?.is_file().then(|| File::open(path));
+        let mut text = Vec::new();
+        file?.ok()?.take(4096).read_to_end(&mut text).ok()?;
+        serde_json::from_slice(&text).ok()
+    };
+    from.and_then(read).unwrap_or_default()
+}
+
+/// Keeps that for the next recording. Losing it is no reason not to record.
+pub fn write_choices(to: Option<&Path>, choices: Choices) {
+    let text = serde_json::to_vec(&choices).unwrap_or_default();
+    if let Some(Err(error)) = to.map(|path| fs::write(path, text)) {
+        log(&format!("cannot keep what to record: {error}"));
     }
 }
 

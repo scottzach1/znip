@@ -1,10 +1,18 @@
 //! A stream of frames that each have a time, as `ffmpeg` reads it: Matroska, with the
-//! pixels as they are. An element of it has a kind, a length, and what is in it.
+//! pixels as they are, and maybe with sound. An element of it has a kind, a length, and what is in it.
 
 use crate::geometry::Size;
+use crate::sound::RATE;
+
+/// What a part of the stream is.
+#[derive(Clone, Copy)]
+pub enum Track {
+    Video = 1,
+    Sound = 2,
+}
 
 /// What comes before the first frame. `rate` is how many come in a second at most.
-pub fn start(size: Size, rate: u32) -> Vec<u8> {
+pub fn start(size: Size, rate: u32, has_sound: bool) -> Vec<u8> {
     let kind = element(&[0x42, 0x82], b"matroska");
     let mut stream = element(&[0x1a, 0x45, 0xdf, 0xa3], &kind);
     // All the rest is in this one, whose length nobody knows yet.
@@ -29,16 +37,32 @@ pub fn start(size: Size, rate: u32) -> Vec<u8> {
         element(&[0x86], b"V_UNCOMPRESSED"),
         element(&[0xe0], &video.concat()),
     ];
-    let track = element(&[0xae], &track.concat());
-    stream.extend(element(&[0x16, 0x54, 0xae, 0x6b], &track));
+    let mut tracks = element(&[0xae], &track.concat());
+    if has_sound {
+        let sound = [
+            element(&[0xb5], &(1000.0 * RATE as f64).to_be_bytes()),
+            // Left and right, each with 16 bits.
+            number(&[0x9f], 2),
+            number(&[0x62, 0x64], 16),
+        ];
+        let track = [
+            number(&[0xd7], 2),
+            number(&[0x73, 0xc5], 2),
+            number(&[0x83], 2),
+            element(&[0x86], b"A_PCM/INT/LIT"),
+            element(&[0xe1], &sound.concat()),
+        ];
+        tracks.extend(element(&[0xae], &track.concat()));
+    }
+    stream.extend(element(&[0x16, 0x54, 0xae, 0x6b], &tracks));
     stream
 }
 
-/// What comes before the pixels of a frame.
-pub fn before_frame(milliseconds: u64, length: usize) -> Vec<u8> {
+/// What comes before the pixels of a frame, or before samples.
+pub fn before(track: Track, milliseconds: u64, length: usize) -> Vec<u8> {
     let time = number(&[0xe7], milliseconds);
-    // Of the first track, at that time, and complete without others.
-    let block = [0x81, 0, 0, 0x80];
+    // Of that track, at that time, and complete without others.
+    let block = [0x80 | track as u8, 0, 0, 0x80];
     let length = block.len() + length;
     let mut inner = time;
     inner.push(0xa3);
@@ -70,7 +94,7 @@ mod tests {
 
     #[test]
     fn lengths_include_all_that_follows() {
-        let start = before_frame(1500, 6);
+        let start = before(Track::Video, 1500, 6);
         let (cluster, inner) = start.split_at(12);
         assert_eq!(cluster[..4], [0x1f, 0x43, 0xb6, 0x75]);
         assert_eq!(cluster[4..], long(inner.len() + 6));

@@ -7,13 +7,16 @@
 use crate::capture::{Capture, Pixels, Progress};
 use crate::daemon::{App, Output, Task};
 use crate::log::log;
-use crate::programs;
+use crate::programs::{self, Helper};
 use crate::record_view::RecordView;
 use crate::select_view::Place;
 use crate::socket::Client;
+use crate::sound::{self, Clock};
+use crate::store;
 use crate::work::Finished;
 use calloop::RegistrationToken;
 use calloop::timer::{TimeoutAction, Timer};
+use jiff::ZonedDateTime;
 use smithay_client_toolkit::seat::pointer::PointerEvent;
 use smithay_client_toolkit::shell::wlr_layer::LayerSurface;
 use std::io::Write;
@@ -24,17 +27,20 @@ use wayland_client::Proxy;
 use wayland_client::protocol::wl_output::WlOutput;
 use znip_core::cards::{self, Action, CardId};
 use znip_core::geometry::{Rect, Size};
-use znip_core::matroska;
+use znip_core::matroska::{self, Track};
 use znip_core::message::Failure;
 use znip_core::picture::Picture;
-use znip_core::recording::{self, Button};
+use znip_core::recording::{self, Button, Choices};
 use znip_core::selection;
+use znip_core::sound::Mixer;
 use znip_core::waiting::{Video, Waiting};
 
 /// How long the first frame may take. A monitor that sleeps never delivers one.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How many frames may be with the worker, each as large as the monitor.
 const MAX_HELD: usize = 3;
+/// How long a sound may be on its way. What comes later than that is left out.
+const DELAY: Duration = Duration::from_millis(200);
 /// How much earlier than needed to ask for a frame, as it comes with the next one that the
 /// monitor shows. Half of the time between two of them, for most monitors.
 const EARLY: Duration = Duration::from_millis(8);
@@ -64,7 +70,8 @@ pub struct Recording {
     /// Not there while it is paused.
     capture: Option<Capture>,
     view: RecordView,
-    created: Instant,
+    /// When the user has started it.
+    started: Option<Instant>,
     /// Since its first frame.
     running: Option<Running>,
     /// Asks for the next frame.
@@ -83,11 +90,10 @@ impl Recording {
 }
 
 struct Running {
-    began: Instant,
-    /// Since when nothing is recorded. After the user goes on, until the first frame.
-    paused: Option<Instant>,
-    /// How long all pauses before that were.
-    skipped: Duration,
+    /// After a pause it goes on with the first frame.
+    clock: Clock,
+    /// What is heard.
+    _listeners: Vec<Helper>,
     /// Of the whole monitor, in its own pixels.
     size: Size,
     worker: Sender<News>,
@@ -98,18 +104,11 @@ struct Running {
     is_late: bool,
 }
 
-impl Running {
-    /// How long the video is until now.
-    fn length(&self) -> Duration {
-        let until = self.paused.unwrap_or_else(Instant::now);
-        let since = until.saturating_duration_since(self.began);
-        since.saturating_sub(self.skipped)
-    }
-}
-
 /// What the worker hears about, with the time in the video.
 enum News {
     Frame(Pixels, Duration),
+    /// What one of the sources has sent until that time.
+    Sound(usize, Duration, Vec<[i16; 2]>),
     /// Nothing comes until the next frame.
     Pause(Duration),
     End(Duration),
@@ -123,8 +122,8 @@ pub struct Recorded {
 }
 
 impl App {
-    /// Records a part of a monitor.
-    pub fn record(&mut self, order: Order, place: Place) {
+    /// Shows what will be recorded of a monitor, and lets the user choose the rest.
+    pub fn prepare_recording(&mut self, order: Order, place: Place) {
         let begun = self.begin_recording(&place);
         let (id, output, view) = match begun {
             Ok(begun) => begun,
@@ -148,15 +147,43 @@ impl App {
             order,
             place,
             rate: self.config.recording.fps,
-            capture: Some(Capture::to_record(&self.wayland, &output, None)),
+            capture: None,
             output,
             view,
-            created: Instant::now(),
+            started: None,
             running: None,
             alarm: None,
             clock: clock.ok(),
             watch,
         });
+    }
+
+    /// Whether the user can still choose what to record.
+    pub fn is_choosing(&self) -> bool {
+        let recording = self.recording.as_ref();
+        recording.is_some_and(|recording| recording.started.is_none())
+    }
+
+    /// Ends the choosing.
+    pub fn start_recording(&mut self) {
+        let recording = self.recording.as_mut();
+        let Some(recording) = recording.filter(|recording| recording.started.is_none()) else {
+            return;
+        };
+        recording.started = Some(Instant::now());
+        recording.order.about.taken = ZonedDateTime::now().to_string();
+        // Takes the bar off the screen, before the first frame.
+        recording.view.start(&self.wayland);
+        let capture = Capture::to_record(&self.wayland, &recording.output, None);
+        recording.capture = Some(capture);
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Choices)) {
+        change(&mut self.choices);
+        if let Some(recording) = &mut self.recording {
+            recording.view.choose(&self.wayland, self.choices);
+        }
+        store::write_choices(self.choices_file.as_deref(), self.choices);
     }
 
     fn begin_recording(&mut self, place: &Place) -> Result<(CardId, WlOutput, RecordView), String> {
@@ -165,7 +192,7 @@ impl App {
         let output = outputs.find(|(_, info)| info.id == place.info.id);
         let (output, _) = output.ok_or("the monitor is gone")?;
         drop(outputs);
-        let view = RecordView::new(&self.wayland, &output, place.part)?;
+        let view = RecordView::new(&self.wayland, &output, place.part, self.choices)?;
         Ok((self.new_id(), output, view))
     }
 
@@ -211,7 +238,6 @@ impl App {
     }
 
     fn on_frame(&mut self, pixels: Pixels) -> Result<(), String> {
-        let now = Instant::now();
         let Some(recording) = &self.recording else {
             return Ok(());
         };
@@ -235,12 +261,12 @@ impl App {
             return Ok(());
         };
         if let Some(running) = &mut recording.running {
-            if let Some(paused) = running.paused.take() {
-                running.skipped += now.saturating_duration_since(paused);
-            }
+            running.clock.go_on();
             running.held += 1;
             // Fails only if the worker is about to say why it has ended.
-            let _ = running.worker.send(News::Frame(pixels, running.length()));
+            let _ = running
+                .worker
+                .send(News::Frame(pixels, running.clock.length()));
         }
         let pause = Duration::from_secs(1) / recording.rate;
         let timer = Timer::from_duration(pause.saturating_sub(EARLY));
@@ -291,9 +317,9 @@ impl App {
         let recording = self.recording.as_mut().ok_or(NOTHING)?;
         let running = recording.running.as_mut().ok_or(NOTHING)?;
         if recording.capture.take().is_some() {
-            if running.paused.is_none() {
-                let _ = running.worker.send(News::Pause(running.length()));
-                running.paused = Some(Instant::now());
+            if !running.clock.is_paused() {
+                running.clock.pause();
+                let _ = running.worker.send(News::Pause(running.clock.length()));
             }
             running.is_late = false;
             if let Some(alarm) = recording.alarm.take() {
@@ -314,7 +340,7 @@ impl App {
         if let Some(recording) = &mut self.recording
             && let Some(running) = &recording.running
         {
-            let seconds = u32::try_from(running.length().as_secs()).unwrap_or(u32::MAX);
+            let seconds = u32::try_from(running.clock.length().as_secs()).unwrap_or(u32::MAX);
             let is_paused = recording.capture.is_none();
             recording.view.tell(&self.wayland, seconds, is_paused);
         }
@@ -344,6 +370,16 @@ impl App {
         let mut encoder = encoder.inspect_err(|_| folder.remove(id))?;
         let to = encoder.stdin.take().ok_or("ffmpeg has no input")?;
         let (worker, news) = mpsc::channel();
+        let clock = Clock::start();
+        let sources = sound::sources(self.choices);
+        let sounds = sources.len();
+        let listeners = sources.into_iter().enumerate();
+        let listeners = listeners.filter_map(|(number, source)| {
+            let worker = worker.clone();
+            let tell = move |time, samples| worker.send(News::Sound(number, time, samples)).is_ok();
+            sound::listen(source, clock.clone(), tell)
+        });
+        let listeners: Vec<_> = listeners.collect();
         let scale = self.wayland.largest_scale();
         let workers = self.workers.clone();
         self.begin_as(id, Task::Record(id), move || {
@@ -352,6 +388,7 @@ impl App {
                 to,
                 part,
                 rate,
+                sounds,
             };
             let give_back = |pixels| {
                 // Fails only when the event loop has ended.
@@ -393,9 +430,8 @@ impl App {
             Output::Recorded(finish())
         });
         Ok(Running {
-            began: Instant::now(),
-            paused: None,
-            skipped: Duration::ZERO,
+            clock,
+            _listeners: listeners,
             size,
             worker,
             held: 0,
@@ -408,8 +444,11 @@ impl App {
         let Some(recording) = &self.recording else {
             return;
         };
+        let Some(started) = recording.started else {
+            return;
+        };
         if recording.running.is_none() {
-            if recording.created.elapsed() > PATIENCE {
+            if started.elapsed() > PATIENCE {
                 self.fail_recording("nothing comes from the monitor. Is it on?");
             }
             return;
@@ -431,7 +470,7 @@ impl App {
             // There is nothing in it yet.
             return recording.order.client.reply(Err(Failure::Cancelled));
         };
-        let _ = running.worker.send(News::End(running.length()));
+        let _ = running.worker.send(News::End(running.clock.length()));
         self.orders.insert(recording.id, recording.order);
     }
 
@@ -512,8 +551,11 @@ impl App {
             recording.view.configured(&self.wayland, size);
         } else {
             // With another scale, the frame would now be somewhere else, maybe in the area.
+            let is_choosing = self.is_choosing();
             self.stop_recording();
-            programs::notify(CHANGED);
+            if !is_choosing {
+                programs::notify(CHANGED);
+            }
         }
         true
     }
@@ -528,6 +570,10 @@ impl App {
             Some(Button::Stop) => self.stop_recording(),
             // Fails before the first frame, when there is nothing to pause.
             Some(Button::Pause) => drop(self.pause_recording()),
+            Some(Button::System) => self.change(|choices| choices.system ^= true),
+            Some(Button::Microphone) => self.change(|choices| choices.microphone ^= true),
+            Some(Button::Start) => self.start_recording(),
+            Some(Button::Cancel) => self.stop_recording(),
             None => {}
         }
     }
@@ -539,6 +585,8 @@ struct Writer {
     to: ChildStdin,
     part: Rect,
     rate: u32,
+    /// How many sources send what they hear.
+    sounds: usize,
 }
 
 impl Writer {
@@ -563,16 +611,36 @@ impl Writer {
             let done = self.to.write_all(bytes);
             done.map_err(|error| format!("cannot write to ffmpeg: {error}"))
         };
-        put(&matroska::start(picture.size, self.rate))?;
+        let has_sound = self.sounds > 0;
+        put(&matroska::start(picture.size, self.rate, has_sound))?;
+        let mut mixer = Mixer::new(self.sounds);
+        // Writes all that was heard until then.
+        let put_sound = |mixer: &mut Mixer, put: &mut dyn FnMut(&[u8]) -> _, until| {
+            let Some((start, samples)) = mixer.take(until).filter(|_| has_sound) else {
+                return Ok(());
+            };
+            put(&matroska::before(Track::Sound, start, samples.len()))?;
+            put(&samples)
+        };
+        let delay = milliseconds(DELAY);
         let mut time = 0;
         let mut is_paused = false;
         loop {
-            put(&matroska::before_frame(time, picture.rgb.len()))?;
+            put(&matroska::before(Track::Video, time, picture.rgb.len()))?;
             put(&picture.rgb)?;
-            let news = if is_paused {
-                self.news.recv().map_err(RecvTimeoutError::from)
-            } else {
-                self.news.recv_timeout(REPEAT)
+            let written = Instant::now();
+            let news = loop {
+                let news = if is_paused {
+                    self.news.recv().map_err(RecvTimeoutError::from)
+                } else {
+                    let left = REPEAT.saturating_sub(written.elapsed());
+                    self.news.recv_timeout(left)
+                };
+                let Ok(News::Sound(source, at, samples)) = news else {
+                    break news;
+                };
+                mixer.add(source, milliseconds(at), &samples);
+                put_sound(&mut mixer, &mut put, milliseconds(at).saturating_sub(delay))?;
             };
             let is_end = matches!(news, Ok(News::End(_)) | Err(RecvTimeoutError::Disconnected));
             is_paused = matches!(news, Ok(News::Pause(_)));
@@ -582,18 +650,26 @@ impl Writer {
                     at
                 }
                 Ok(News::Pause(at) | News::End(at)) => at,
-                Err(_) => Duration::from_millis(time) + REPEAT,
+                _ => Duration::from_millis(time) + REPEAT,
             };
             // Each has to be later than the one before.
-            time = u64::try_from(at.as_millis())
-                .unwrap_or(u64::MAX)
-                .max(time + 1);
+            time = milliseconds(at).max(time + 1);
+            let is_whole = is_end || is_paused;
+            let heard = time.saturating_sub(if is_whole { 0 } else { delay });
+            put_sound(&mut mixer, &mut put, heard)?;
+            if is_paused {
+                mixer.pause();
+            }
             if is_end {
                 // The last one stays until here.
-                put(&matroska::before_frame(time, picture.rgb.len()))?;
+                put(&matroska::before(Track::Video, time, picture.rgb.len()))?;
                 put(&picture.rgb)?;
                 return Ok((time, kept));
             }
         }
     }
+}
+
+fn milliseconds(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }

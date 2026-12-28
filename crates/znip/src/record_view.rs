@@ -1,5 +1,6 @@
 //! What shows that something is recorded: a frame around the area, and a control with the
-//! time that ends it. All of it is outside of the area, and so not in the recording.
+//! time that ends it. All of it is outside of the area, and so not in the recording. Before
+//! it starts, there is a bar in place of the control, which may be anywhere.
 
 use crate::draw;
 use crate::log::log;
@@ -18,7 +19,7 @@ use wayland_client::protocol::wl_subsurface::WlSubsurface;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use znip_core::geometry::{Rect, Size};
-use znip_core::recording::{self, Button};
+use znip_core::recording::{self, Button, Choices};
 
 /// Red, green, blue and opacity.
 const RED: [u32; 4] = [u32::MAX, u32::MAX / 4, u32::MAX / 4, u32::MAX];
@@ -34,7 +35,7 @@ const GREY: [u32; 4] = [
 pub struct RecordView {
     area: Rect,
     /// The monitor, once its size is known.
-    whole: Option<Rect>,
+    whole: Option<Size>,
     /// As large as the monitor, and transparent.
     layer: LayerSurface,
     viewport: WpViewport,
@@ -42,8 +43,11 @@ pub struct RecordView {
     line: WlBuffer,
     paused_line: WlBuffer,
     lines: Vec<Patch>,
-    /// Not there if the area leaves no room for it.
+    /// The bar until it starts, and then the control. Not there if the area leaves no room
+    /// for that.
     control: Option<Control>,
+    /// What the bar shows, until it starts.
+    choices: Option<Choices>,
     seconds: u32,
     is_paused: bool,
 }
@@ -57,7 +61,12 @@ struct Control {
 }
 
 impl RecordView {
-    pub fn new(wayland: &Wayland, output: &WlOutput, area: Rect) -> Result<Self, String> {
+    pub fn new(
+        wayland: &Wayland,
+        output: &WlOutput,
+        area: Rect,
+        choices: Choices,
+    ) -> Result<Self, String> {
         let viewports = wayland.viewports.as_ref();
         let viewports = viewports.ok_or("the compositor lacks wp_viewporter")?;
         let nothing = pixel(wayland, [0; 4])?;
@@ -95,6 +104,7 @@ impl RecordView {
             paused_line,
             lines,
             control: None,
+            choices: Some(choices),
             seconds: 0,
             is_paused: false,
         })
@@ -107,9 +117,27 @@ impl RecordView {
     /// Shows everything on a monitor of that size.
     pub fn configured(&mut self, wayland: &Wayland, size: Size) {
         let whole = size.rect();
-        self.whole = Some(whole);
+        self.whole = Some(size);
         self.draw_lines(whole);
-        self.control = recording::control(self.area, size).and_then(|at| {
+        self.put_control(wayland);
+        self.viewport.set_destination(whole.width, whole.height);
+        let surface = self.layer.wl_surface();
+        surface.attach(Some(&self.nothing), 0, 0);
+        surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        surface.commit();
+    }
+
+    /// Shows the bar or the control. It appears with the next commit of the layer.
+    fn put_control(&mut self, wayland: &Wayland) {
+        let Some(size) = self.whole else {
+            return;
+        };
+        let place = if self.choices.is_some() {
+            Some(recording::bar(size))
+        } else {
+            recording::control(self.area, size)
+        };
+        self.control = place.and_then(|at| {
             let surface = wayland.compositor.create_surface(&wayland.queue);
             let parent = self.layer.wl_surface();
             let subsurface =
@@ -128,15 +156,28 @@ impl RecordView {
             })
         });
         self.draw(wayland);
-        self.viewport.set_destination(whole.width, whole.height);
-        let surface = self.layer.wl_surface();
-        surface.attach(Some(&self.nothing), 0, 0);
-        surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
-        surface.commit();
+    }
+
+    /// The choosing is over.
+    pub fn start(&mut self, wayland: &Wayland) {
+        self.choices = None;
+        self.put_control(wayland);
+        if let Some(whole) = self.whole {
+            self.draw_lines(whole.rect());
+        }
+        self.layer.commit();
+    }
+
+    /// Shows what is chosen, if that is still possible.
+    pub fn choose(&mut self, wayland: &Wayland, choices: Choices) {
+        if self.choices.is_some() {
+            self.choices = Some(choices);
+            self.draw(wayland);
+        }
     }
 
     fn draw_lines(&mut self, whole: Rect) {
-        let line = if self.is_paused {
+        let line = if self.is_paused || self.choices.is_some() {
             &self.paused_line
         } else {
             &self.line
@@ -155,7 +196,7 @@ impl RecordView {
         (self.seconds, self.is_paused) = (seconds, is_paused);
         self.draw(wayland);
         if is_other && let Some(whole) = self.whole {
-            self.draw_lines(whole);
+            self.draw_lines(whole.rect());
             self.layer.commit();
         }
     }
@@ -165,7 +206,10 @@ impl RecordView {
             return;
         };
         let scale = wayland.largest_scale();
-        let picture = draw::control(self.seconds, self.is_paused, control.hovered, scale);
+        let picture = match self.choices {
+            Some(choices) => draw::bar(choices, control.hovered, scale),
+            None => draw::control(self.seconds, self.is_paused, control.hovered, scale),
+        };
         let picture = picture.ok_or("no memory".to_string());
         let shown =
             picture.and_then(|picture| show(&control.surface, &mut control.pool, &picture, scale));
@@ -182,6 +226,7 @@ impl RecordView {
         let (x, y) = event.position;
         let hovered = match event.kind {
             PointerEventKind::Leave { .. } => None,
+            _ if self.choices.is_some() => recording::bar_button(x, y),
             _ => recording::button(x, y),
         };
         let mut clicked = None;

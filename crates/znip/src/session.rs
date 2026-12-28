@@ -68,6 +68,11 @@ impl Session {
         Ok(state.join(format!("znip/recordings-{}", self.display)))
     }
 
+    /// What the user has chosen for the last recording.
+    pub fn choices(&self) -> Result<PathBuf, String> {
+        Ok(self.recordings()?.with_file_name("recording.json"))
+    }
+
     /// Where a zbspwm that manages this compositor listens.
     pub fn zbspwm(&self) -> PathBuf {
         self.dir.join(format!("zbspwm-{}.sock", self.display))

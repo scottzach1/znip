@@ -10,8 +10,9 @@ usage: znip COMMAND
   window [--pick]         capture the focused window, or the one clicked
   region                  capture a part of the screen
   select                  capture the window you click, or the part you drag over
-  record                  record the window you click, or the part you drag over.
-                          Run it again to stop
+  record [--now]          record the window you click, or the part you drag over.
+                          Run it again to start, and to stop. With --now it
+                          starts at once, with the sound of the last time
   pause                   pause the recording, or go on with it
   clear                   close every card, unsaved ones too
   quit                    end the background process
@@ -44,7 +45,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
         "window" => Target::Window,
         "region" => Target::Region,
         "select" => Target::Select,
-        "record" => Target::Record,
+        "record" => Target::Record { now: false },
         _ => {
             let command = match command {
                 "pause" => Command::Ask(Request::Pause),
@@ -79,6 +80,7 @@ fn capture(target: Target, args: &[&str]) -> Result<Capture, String> {
                 *output = Some((*name).to_string());
             }
             ("--pick", target @ (Target::Window | Target::Pick)) => *target = Target::Pick,
+            ("--now", Target::Record { now }) => *now = true,
             _ => return Err(unknown(arg)),
         }
     }
@@ -118,7 +120,8 @@ mod tests {
         asks("window --pick --save", Target::Pick, false, true);
         asks("region", Target::Region, false, false);
         asks("select --copy", Target::Select, true, false);
-        asks("record --save", Target::Record, false, true);
+        asks("record --save", Target::Record { now: false }, false, true);
+        asks("record --now", Target::Record { now: true }, false, false);
     }
 
     #[test]
@@ -142,6 +145,7 @@ mod tests {
             "screen --pick",
             "window --output DP-1",
             "region --pick",
+            "select --now",
             "screen --output",
             "screen DP-1",
         ] {

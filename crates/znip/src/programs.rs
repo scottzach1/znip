@@ -7,7 +7,9 @@ use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Starts a daemon that outlives this command and its terminal.
 pub fn daemon(session: &Session) -> Result<Child, String> {
@@ -63,7 +65,7 @@ pub fn encoder(to: &Path, file: File) -> Result<Child, String> {
         .args(["-probesize", "32", "-analyzeduration", "0"])
         .args(["-f", "matroska", "-i", "pipe:0"])
         // The times stay as they are, in milliseconds.
-        .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000"])
+        .args(["-fps_mode", "passthrough", "-enc_time_base:v", "1:1000"])
         // The colours of nearly all videos. Players guess others if nothing says so.
         .args([
             "-vf",
@@ -75,6 +77,8 @@ pub fn encoder(to: &Path, file: File) -> Result<Child, String> {
         .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"])
         // Each after the one before, as the last would get a wrong length otherwise.
         .args(["-bf", "0"])
+        // Of the sound, if there is any.
+        .args(["-c:a", "aac", "-b:a", "160k"])
         // Every two seconds a place to jump to.
         .args(["-force_key_frames", "expr:gte(t,n_forced*2)"])
         // Lets a browser play it before it has everything.
@@ -88,6 +92,83 @@ pub fn encoder(to: &Path, file: File) -> Result<Child, String> {
         .process_group(0)
         .spawn()
         .map_err(|error| format!("cannot start ffmpeg: {error}"))
+}
+
+/// Starts to listen to a source of PulseAudio, or of PipeWire in its place. Writes samples
+/// of 16 bits for left and right, 48000 of them in a second.
+pub fn listener(source: &str) -> Result<Child, String> {
+    Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+        // Without waiting for more than it needs, and in pieces of 20 milliseconds.
+        .args(["-fflags", "nobuffer", "-probesize", "32"])
+        .args(["-analyzeduration", "0", "-fragment_size", "3840"])
+        .args(["-f", "pulse", "-name", "znip", "-stream_name", "Recording"])
+        .args(["-sample_rate", "48000", "-channels", "2", "-i", source])
+        .args(["-f", "s16le", "-flush_packets", "1", "pipe:1"])
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|error| format!("cannot start ffmpeg: {error}"))
+}
+
+/// A program that writes until nobody needs it any more. Dropping it ends it. It also ends
+/// when znip does, as it cannot write any more.
+pub struct Helper {
+    child: Option<Child>,
+    is_over: Arc<AtomicBool>,
+}
+
+impl Helper {
+    /// `read` gets what it writes, on a thread, and returns whether it needs no more. `fail`
+    /// hears why the program has ended by itself.
+    pub fn new(
+        mut child: Child,
+        read: impl FnOnce(ChildStdout) -> bool + Send + 'static,
+        fail: impl FnOnce(&str) + Send + 'static,
+    ) -> Result<Self, String> {
+        let from = child.stdout.take().ok_or("it has no output")?;
+        let errors = child.stderr.take().ok_or("it has no output")?;
+        let is_over = Arc::new(AtomicBool::new(false));
+        let helper = Self {
+            child: Some(child),
+            is_over: is_over.clone(),
+        };
+        let run = move || {
+            if read(from) || is_over.load(Ordering::Relaxed) {
+                return;
+            }
+            let mut said = Vec::new();
+            let _ = errors.take(64 * 1024).read_to_end(&mut said);
+            let last = last_line(&said).unwrap_or_else(|| "it has ended".into());
+            if !is_over.load(Ordering::Relaxed) {
+                fail(&last.chars().take(300).collect::<String>());
+            }
+        };
+        let thread = std::thread::Builder::new().name("helper".into());
+        thread.spawn(run).map_err(|error| error.to_string())?;
+        Ok(helper)
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        self.is_over.store(true, Ordering::Relaxed);
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            reap(child);
+        }
+    }
+}
+
+/// Waits for a program somewhere else. In the daemon it would stay as a zombie otherwise.
+fn reap(mut child: Child) {
+    std::thread::spawn(move || {
+        #[expect(clippy::disallowed_methods, reason = "it has its own thread")]
+        child.wait()
+    });
 }
 
 /// Waits for the editor. The error is the last thing it said.
@@ -130,12 +211,8 @@ pub fn notify(error: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
-    if let Ok(mut child) = started {
-        // For the daemon, where it would stay as a zombie.
-        std::thread::spawn(move || {
-            #[expect(clippy::disallowed_methods, reason = "it has its own thread")]
-            child.wait()
-        });
+    if let Ok(child) = started {
+        reap(child);
     }
 }
 

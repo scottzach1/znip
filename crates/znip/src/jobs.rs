@@ -46,6 +46,8 @@ pub struct Job {
     windows: Option<Vec<Placed>>,
     /// What is selected becomes a recording.
     is_video: bool,
+    /// Without asking for more.
+    is_direct: bool,
     /// A new one for every step, so that nothing late counts for the next.
     id: u64,
     step: Step,
@@ -118,12 +120,17 @@ impl App {
 
     /// Takes a capture that a command asks for.
     pub fn enqueue(&mut self, client: Client, capture: message::Capture) {
+        let is_video = matches!(capture.target, Target::Record { .. });
         if self.select_view().is_some() {
             client.fail(SELECTING);
-        } else if capture.target == Target::Record && self.recording.is_some() {
-            self.stop_recording();
+        } else if is_video && self.recording.is_some() {
+            if self.is_choosing() {
+                self.start_recording();
+            } else {
+                self.stop_recording();
+            }
             client.reply(Ok(Done::default()));
-        } else if capture.target == Target::Record && self.will_record() {
+        } else if is_video && self.will_record() {
             // Such as from a hotkey that was hit twice. There can only be one.
             client.fail(SELECTING);
         } else if self.waiting.len() >= MAX_WAITING {
@@ -137,7 +144,8 @@ impl App {
     /// Whether a recording is about to be selected.
     fn will_record(&self) -> bool {
         self.job.as_ref().is_some_and(|job| job.is_video)
-            || (self.waiting.iter()).any(|(_, capture)| capture.target == Target::Record)
+            || (self.waiting.iter())
+                .any(|(_, capture)| matches!(capture.target, Target::Record { .. }))
     }
 
     /// Starts captures until one is under way or none are left. With too many pictures
@@ -166,7 +174,7 @@ impl App {
             Err(error) => return Err((client, Failure::Config(error))),
         }
         let begin = self.how_to_begin(&capture.target).and_then(|begin| {
-            if capture.target == Target::Record {
+            if matches!(capture.target, Target::Record { .. }) {
                 self.check_recordings()?;
             } else {
                 self.folder.check_room()?;
@@ -184,7 +192,7 @@ impl App {
         if capture.save || self.config.after_capture.save {
             wanted.push(Action::Save);
         }
-        let is_video = capture.target == Target::Record;
+        let is_video = matches!(capture.target, Target::Record { .. });
         let has_windows = is_video || capture.target == Target::Select;
         let is_region = has_windows || capture.target == Target::Region;
         self.job = Some(Job {
@@ -198,6 +206,7 @@ impl App {
             },
             windows: has_windows.then(Vec::new),
             is_video,
+            is_direct: capture.target == (Target::Record { now: true }),
             id: 0,
             step: Step::Asking,
         });
@@ -216,7 +225,7 @@ impl App {
         Ok(match target {
             Target::Window => Begin::Ask(Question::Window),
             Target::Pick => Begin::Ask(Question::Windows),
-            Target::Select | Target::Record => {
+            Target::Select | Target::Record { .. } => {
                 next()?;
                 Begin::Ask(Question::Windows)
             }
@@ -597,15 +606,17 @@ impl App {
         let Some(job) = self.job.take() else {
             return;
         };
-        let mut about = job.about;
-        about.taken = ZonedDateTime::now().to_string();
+        let about = job.about;
         let order = Order {
             client: job.client,
             wanted: job.wanted,
             about,
             is_alone: false,
         };
-        self.record(order, place);
+        self.prepare_recording(order, place);
+        if job.is_direct {
+            self.start_recording();
+        }
         self.next();
     }
 

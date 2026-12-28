@@ -8,7 +8,7 @@ use tiny_skia::{
 use znip_core::cards::{Action, Busy, CardId, Place, Scene, thumbnail};
 use znip_core::geometry::{self, Size};
 use znip_core::picture::Picture;
-use znip_core::recording::{self, Button, clock};
+use znip_core::recording::{self, Button, Choices, clock};
 
 const RADIUS: f32 = 10.0;
 
@@ -115,6 +115,108 @@ fn play(target: &mut Pixmap, card: geometry::Rect, zoom: Transform) -> Option<()
     Some(())
 }
 
+/// The bar where the user chooses what to record: a button for each sound, which is bright if
+/// that is on and crossed out if not, a red one to start, and a cross.
+pub fn bar(choices: Choices, hovered: Option<Button>, scale: u32) -> Option<Pixmap> {
+    let Size { width, height } = recording::BAR;
+    let side = |length: u32| length.checked_mul(scale);
+    let mut target = Pixmap::new(side(width)?, side(height)?)?;
+    let zoom = Transform::from_scale(scale as f32, scale as f32);
+    let (width, height) = (width as f32, height as f32);
+    let back = rounded(Rect::from_xywh(0.5, 0.5, width - 1.0, height - 1.0)?, 14.0)?;
+    target.fill_path(&back, &paint(34, 245), FillRule::Winding, zoom, None);
+    target.stroke_path(&back, &paint(255, 60), &Stroke::default(), zoom, None);
+    let middle = height / 2.0;
+    let mut red = paint(0, 255);
+    red.set_color(Color::from_rgba8(255, 64, 64, 255));
+    for (button, from, to) in recording::BUTTONS {
+        let (from, to) = (from as f32, to as f32);
+        let place = Rect::from_ltrb(from + 2.0, 6.0, to - 2.0, height - 6.0)?;
+        let is_on = match button {
+            Button::System => choices.system,
+            Button::Microphone => choices.microphone,
+            _ => false,
+        };
+        let grey = match (is_on, hovered == Some(button)) {
+            (true, true) => 255,
+            (true, false) => 230,
+            (false, true) => 70,
+            (false, false) => 34,
+        };
+        if grey != 34 {
+            let back = rounded(place, 9.0)?;
+            target.fill_path(&back, &paint(grey, 255), FillRule::Winding, zoom, None);
+        }
+        let zoom = zoom.pre_translate(f32::midpoint(from, to), middle);
+        if button == Button::Start {
+            let ring = PathBuilder::from_circle(0.0, 0.0, 12.0)?;
+            target.stroke_path(&ring, &paint(255, 255), &icon_stroke(), zoom, None);
+            let dot = PathBuilder::from_circle(0.0, 0.0, 8.5)?;
+            target.fill_path(&dot, &red, FillRule::Winding, zoom, None);
+            continue;
+        }
+        let ink = paint(if is_on { 30 } else { 190 }, 255);
+        let (lines, filled) = sign(button)?;
+        target.stroke_path(&lines, &ink, &icon_stroke(), zoom, None);
+        if let Some(filled) = filled {
+            target.fill_path(&filled, &ink, FillRule::Winding, zoom, None);
+        }
+        if !is_on && button != Button::Cancel {
+            let mut path = PathBuilder::new();
+            path.move_to(-9.0, -9.0);
+            path.line_to(9.0, 9.0);
+            let path = path.finish()?;
+            // With a gap to what it crosses out.
+            let gap = Stroke {
+                width: 5.0,
+                ..icon_stroke()
+            };
+            target.stroke_path(&path, &paint(grey, 255), &gap, zoom, None);
+            target.stroke_path(&path, &ink, &icon_stroke(), zoom, None);
+        }
+    }
+    Some(target)
+}
+
+/// The icon of a button on the bar, around the middle of it: its lines, and what is filled.
+fn sign(button: Button) -> Option<(Path, Option<Path>)> {
+    let mut lines = PathBuilder::new();
+    let mut filled = PathBuilder::new();
+    match button {
+        // A loudspeaker with two waves.
+        Button::System => {
+            filled.move_to(-9.0, -3.0);
+            filled.line_to(-5.5, -3.0);
+            filled.line_to(-1.0, -7.0);
+            filled.line_to(-1.0, 7.0);
+            filled.line_to(-5.5, 3.0);
+            filled.line_to(-9.0, 3.0);
+            filled.close();
+            lines.move_to(3.0, -3.0);
+            lines.quad_to(5.0, 0.0, 3.0, 3.0);
+            lines.move_to(6.0, -6.0);
+            lines.quad_to(10.0, 0.0, 6.0, 6.0);
+        }
+        Button::Microphone => {
+            filled.push_path(&rounded(Rect::from_xywh(-3.0, -9.0, 6.0, 11.0)?, 3.0)?);
+            lines.move_to(-6.0, -1.0);
+            lines.quad_to(-6.0, 5.0, 0.0, 5.0);
+            lines.quad_to(6.0, 5.0, 6.0, -1.0);
+            lines.move_to(0.0, 5.0);
+            lines.line_to(0.0, 9.0);
+            lines.move_to(-3.5, 9.0);
+            lines.line_to(3.5, 9.0);
+        }
+        _ => {
+            lines.move_to(-5.0, -5.0);
+            lines.line_to(5.0, 5.0);
+            lines.move_to(5.0, -5.0);
+            lines.line_to(-5.0, 5.0);
+        }
+    }
+    Some((lines.finish()?, filled.finish()))
+}
+
 /// The control of a recording: a button to pause it or go on, and one with a dot, the time
 /// and a square to stop it.
 pub fn control(
@@ -138,7 +240,7 @@ pub fn control(
     if let Some(hovered) = hovered {
         let (from, to) = match hovered {
             Button::Pause => (0.0, border),
-            Button::Stop => (border, width),
+            _ => (border, width),
         };
         let mut mask = Mask::new(target.width(), target.height())?;
         mask.fill_path(&back, FillRule::Winding, true, zoom);
