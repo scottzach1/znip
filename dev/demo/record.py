@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Records the animations of the README, in a headless river that nobody sees.
 
-Usage: dev/demo/record.py drag|edit|copy OUTPUT.webp
+Usage: dev/demo/record.py drag|edit|copy|record OUTPUT.webp
 
 Needs river, zbspwm, bspc, Chrome, awww, wlr-randr, grim, ffmpeg, unshare and Pillow, the
 Adwaita cursors and the font Adwaita Sans, and a build of
@@ -45,6 +45,7 @@ class Desktop:
         self.at = (900.0, 300.0)
         self.caption = None
         self.shape = "default"
+        self.next = 0.0
 
     def begin(self, output):
         d = self.dir
@@ -72,7 +73,12 @@ class Desktop:
             "XCURSOR_PATH": f"{d}/cursors",
             "XCURSOR_THEME": "none",
             "LIBGL_ALWAYS_SOFTWARE": "1",
+            # Neither the camera nor the sound of whoever runs this.
+            "ZNIP_CAMERAS": f"{d}/cameras",
+            "PULSE_SERVER": f"unix:{d}/none",
         }
+        self.draw_camera()
+        self.env["PATH"] = f"{d}/bin:{self.env['PATH']}"
         river = self.env | {
             "WLR_BACKENDS": "headless",
             "WLR_RENDERER": "pixman",
@@ -106,6 +112,46 @@ class Desktop:
         image = struct.pack("<10I", 36, 0xFFFD0002, 24, 1, 1, 1, 0, 0, 0, 0)
         for name in ADWAITA.iterdir():
             (folder / name.name).write_bytes(head + image)
+
+    def draw_camera(self):
+        """A camera that shows somebody who does not exist. They move their head a little."""
+        for name in ["cameras/video0", "bin"]:
+            (self.dir / name).mkdir(parents=True)
+        self.write("cameras/video0/name", "Camera\n")
+        self.write("cameras/video0/index", "0\n")
+        # Larger at first, for smooth edges.
+        size, large = (640, 480), (1920, 1440)
+        room, person = Image.new("RGB", large, (236, 226, 208)), Image.new("RGBA", large)
+        draw = ImageDraw.Draw(room)
+        draw.rounded_rectangle((150, 130, 700, 760), 24, fill=(150, 196, 214))
+        draw.rectangle((410, 130, 440, 760), fill=(236, 226, 208))
+        draw.rectangle((1380, 420, 1920, 450), fill=(150, 108, 78))
+        for left, top, colour in [(1450, 190, "#b5544d"), (1540, 230, "#4f7a6b"), (1630, 170, "#d9a441")]:
+            draw.rectangle((left, top, left + 75, 420), fill=colour)
+        draw = ImageDraw.Draw(person)
+        skin, hair = (222, 168, 132), (62, 44, 40)
+        draw.ellipse((640, 290, 1280, 1000), fill=hair)
+        draw.rounded_rectangle((480, 1080, 1440, 1800), 260, fill=(74, 84, 150))
+        draw.rounded_rectangle((850, 900, 1070, 1190), 100, fill=(204, 148, 114))
+        draw.ellipse((700, 380, 1220, 1030), fill=skin)
+        draw.pieslice((690, 330, 1230, 800), 180, 360, fill=hair)
+        for x in (850, 1070):
+            draw.ellipse((x - 26, 660, x + 26, 720), fill=(44, 34, 34))
+        draw.arc((850, 740, 1070, 900), 20, 160, fill=(150, 70, 62), width=18)
+        room.resize(size, Image.Resampling.LANCZOS).save(self.dir / "room.png")
+        person.resize(size, Image.Resampling.LANCZOS).save(self.dir / "person.png")
+        self.write(
+            "bin/ffmpeg",
+            f"""#!/bin/sh
+PATH=${{PATH#*:}}
+case "$*" in *v4l2*) ;; *) exec ffmpeg "$@" ;; esac
+while [ "$1" != -i ]; do shift; done
+shift 2
+exec ffmpeg -v error -re -f lavfi -i "movie={self.dir}/room.png:loop=0,setpts=N/25/TB[room];\\
+movie={self.dir}/person.png:loop=0,setpts=N/25/TB[person];\\
+[room][person]overlay=x='14*sin(1.7*t)':y='6+5*sin(2.9*t)',fps=25" "$@"
+""",
+        )
 
     def write(self, name, text):
         (self.dir / name).write_text(text)
@@ -169,6 +215,9 @@ class Desktop:
 
     def stay(self, seconds):
         for _ in range(round(seconds * RATE)):
+            # Not faster than it will be shown, as a recording has a clock.
+            time.sleep(max(0, self.next - time.monotonic()))
+            self.next = time.monotonic() + 1 / RATE
             picture = self.look()
             image, spot = cursor(self.shape)
             place = (round(self.at[0]) - spot[0], round(self.at[1]) - spot[1])
@@ -372,7 +421,54 @@ def pick(desktop, x, y):
     desktop.stay(0.8)
 
 
-DEMOS = {"drag": drag, "edit": edit, "copy": copy}
+def record(desktop):
+    """Record a part of the screen with a camera, move that, and stop."""
+    desktop.open("report")
+    desktop.open("chat")
+    desktop.go(900, 330, 0.1)
+    desktop.stay(0.4)
+    desktop.caption = "Super + Shift + R"
+    desktop.znip("record")
+    desktop.stay(0.4)
+    desktop.shape = "crosshair"
+    desktop.stay(0.6)
+    desktop.go(30, 205)
+    desktop.caption = None
+    desktop.do("press")
+    desktop.go(725, 508, 0.9)
+    desktop.stay(0.2)
+    desktop.do("release")
+    desktop.shape = "default"
+    desktop.stay(0.6)
+    # The switch of the camera on the bar, and the button to start.
+    desktop.go(638, 646, 0.6)
+    desktop.stay(0.2)
+    desktop.click()
+    desktop.stay(1)
+    desktop.go(696, 646, 0.4)
+    desktop.stay(0.2)
+    desktop.click()
+    desktop.stay(0.6)
+    # From one bar of the chart to the next, and the camera out of the way.
+    for place in [(150, 420), (330, 350), (540, 300)]:
+        desktop.go(*place, 0.6)
+        desktop.stay(0.3)
+    desktop.go(640, 440, 0.5)
+    desktop.shape = "grab"
+    desktop.do("press")
+    desktop.go(125, 300, 1)
+    desktop.do("release")
+    desktop.stay(0.4)
+    desktop.shape = "default"
+    desktop.go(420, 534, 0.8)
+    desktop.stay(0.4)
+    desktop.click()
+    desktop.stay(0.8)
+    desktop.go(*CARD, 0.8)
+    desktop.stay(2)
+
+
+DEMOS = {"drag": drag, "edit": edit, "copy": copy, "record": record}
 
 
 def main():

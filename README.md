@@ -10,7 +10,7 @@
   <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-stable-orange" alt="Rust, stable"></a>
 </p>
 
-znip is a Wayland screenshot tool written in Rust, inspired by CleanShot on macOS. Trigger a capture from a hotkey and it appears as a floating card in the corner of your screen, where you can drag it into an app, copy it, annotate it, or save it when you are ready.
+znip is a Wayland screenshot and screen recording tool written in Rust, inspired by CleanShot on macOS. Trigger a capture from a hotkey and it appears as a floating card in the corner of your screen, where you can drag it into an app, copy it, annotate it, or save it when you are ready.
 
 It is built for keyboard-driven tiling Wayland setups, specifically [river](https://codeberg.org/river/river) with [zbspwm](https://github.com/scottzach1/zbspwm), with screen and region capture also working on Sway.
 
@@ -34,7 +34,11 @@ It is built for keyboard-driven tiling Wayland setups, specifically [river](http
 
 **Drag and drop.** Drag a card straight into a chat client, file manager, or terminal. The target receives a PNG file (or image data) and the card closes once the drop finishes.
 
-**Screen recording.** `znip record` records the window you click or the region you drag out. Pause and go on as you like. Run it again, or click the control next to the region, and the video is a card too: copy it, save it, or drag it into a chat.
+**Screen recording.** `znip record` records the window you click or the region you drag out, with the system audio, your microphone, and your camera if you want. A frame shows what is recorded, and you can move it, move your camera, or pause at any time. When you stop, the video is a card too: copy it, save it, or drag it into a chat. [More on recording](#recording)
+
+<p align="center">
+  <img src="docs/media/record.webp" width="720" alt="A chart is selected to be recorded. On the bar at the bottom the camera is switched on, and a small picture of a person appears in the corner of the region. After a click on the red button a red frame surrounds the region, and the rest of the screen is darker. The picture of the camera is dragged to the other side while a clock runs. A click on the clock stops the recording, which appears as a card.">
+</p>
 
 **Safe persistence.** Waiting captures live in `$XDG_RUNTIME_DIR` and come back if the background daemon restarts, though they are cleared on logout. Recordings wait on disk and also survive a reboot.
 
@@ -106,7 +110,7 @@ znip quit
 sudo pacman -R znip
 ```
 
-Optionally remove `~/.config/znip`, your hotkey bindings, and `~/.cache/znip-tools` if you ran the development checks. Saved screenshots are not touched.
+Optionally remove `~/.config/znip`, your hotkey bindings, and `~/.cache/znip-tools` if you ran the development checks. Saved screenshots and recordings are not touched.
 
 ## Using it
 
