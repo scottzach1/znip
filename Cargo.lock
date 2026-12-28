@@ -3084,7 +3084,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "znip"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "calloop 0.14.5",
  "calloop-wayland-source 0.4.2",
@@ -3105,7 +3105,7 @@ dependencies = [
 
 [[package]]
 name = "znip-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jiff",
  "serde",
@@ -3115,7 +3115,7 @@ dependencies = [
 
 [[package]]
 name = "znip-edit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "rustix 1.1.7",
@@ -3127,7 +3127,7 @@ dependencies = [
 
 [[package]]
 name = "znip-png"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "png",
  "znip-core",

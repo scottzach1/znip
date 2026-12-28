@@ -1,8 +1,8 @@
 # Maintainer: Zac Scott <me@zaci.dev>
 pkgname=znip
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc='CleanShot-like screenshot tool for Wayland, whose captures wait as cards in a corner'
+pkgdesc='CleanShot-like screenshot and recording tool for Wayland, whose captures wait as cards in a corner'
 arch=(x86_64)
 url='https://github.com/scottzach1/znip'
 license=(BSD-2-Clause OFL-1.1)
